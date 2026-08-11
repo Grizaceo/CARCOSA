@@ -1011,7 +1011,10 @@ async def start_game(req: StartRequest) -> Dict[str, Any]:
 
     seat_claims: Dict[str, str] = {}
     if req.client_id:
-        for pid in local_ids:
+        # El host reclama TODOS los asientos humanos (local + remote) al
+        # crear la partida: así puede jugar hotseat completo (P1→P2→P3→P4).
+        # Un amigo remoto puede hacer takeover vía POST /claim (takeover=true).
+        for pid in human_ids:
             seat_claims[pid] = req.client_id
 
     _sessions[game_id] = {
