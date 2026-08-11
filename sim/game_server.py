@@ -371,6 +371,10 @@ class StartRequest(BaseModel):
     ppo_model_path: Optional[str] = (
         "models/maskable_ppo_carcosa_final_20260805_154245.zip"
     )
+    # Modo espectador para partidas 100% bots:
+    #   "auto" (default) → avanza solo a ritmo humano (delay BOT_STEP_DELAY).
+    #   "step" → nace PAUSADA; el espectador avanza turno a turno vía POST /advance.
+    spectator_mode: str = "auto"
 
 
 class ActRequest(BaseModel):
@@ -378,6 +382,20 @@ class ActRequest(BaseModel):
     actor: str
     action_type: str
     action_data: Dict[str, Any] = {}
+    client_id: Optional[str] = None
+
+
+class AdvanceRequest(BaseModel):
+    """Control del modo espectador paso a paso (partidas 100% bots).
+
+    action:
+      "step"   → ejecuta UN paso de bot/KING y deja el loop pausado de nuevo.
+      "resume" → desmarca la pausa: el loop avanza solo (ritmo BOT_STEP_DELAY).
+      "pause"  → congela el loop en cuanto termina el paso en curso.
+    """
+
+    game_id: str
+    action: str = "step"
     client_id: Optional[str] = None
 
 
@@ -552,6 +570,9 @@ def _state_summary(
         }
         summary["saved_to"] = session.get("saved_to")
         summary["seed"] = session.get("seed")
+        # [STEP] Control de espectador: modo ("auto"|"step") y estado del loop
+        summary["spectator_mode"] = session.get("spectator_mode", "auto")
+        summary["paused"] = bool(session.get("paused", False))
         # Contador monotónico: el frontend descarta estados que lleguen fuera de orden
         # (la respuesta HTTP de /act y los broadcasts WS viajan por canales distintos).
         summary["step"] = session.get("step_idx", 0)
@@ -708,6 +729,17 @@ async def _auto_advance_until_human(game_id: str, delay: float = 0.0) -> None:
         if state.game_over:
             break
 
+        # [STEP] Modo espectador pausado (spectator_mode="step" o pausa
+        # manual): el loop espera en este bucle SIN ejecutar pasos hasta que
+        # POST /advance desmarque `paused` (un paso por señal) o lo reanude.
+        while session.get("paused"):
+            await asyncio.sleep(0.1)
+            state = session["state"]
+            if state.game_over:
+                break
+        if state.game_over:
+            break
+
         actor: str = _active_actor(state)
         # ¿Es humano? → parar y esperar input (solo aplica si hay humanos)
         if has_human and actor in human_ids:
@@ -760,8 +792,17 @@ async def _auto_advance_until_human(game_id: str, delay: float = 0.0) -> None:
         await _broadcast_state(game_id)
         it += 1
 
-        # Ritmo de espectador: pausa para que el cliente vea los frames a velocidad humana
-        if delay > 0:
+        # [STEP] Modo espectador paso a paso: el loop se re-pausa SOLO tras
+        # cada paso, salvo que el espectador haya pulsado ▶ Auto (manual_resume).
+        # Así una señal de /advance produce exactamente un paso, sin depender
+        # de la carrera con el poll del handler.
+        if session.get("spectator_mode") == "step" and not session.get("manual_resume"):
+            session["paused"] = True
+
+        # Ritmo de espectador: pausa para que el cliente vea los frames a
+        # velocidad humana. En modo pausado (paso a paso) el sleep se salta:
+        # el loop vuelve al while de espera hasta la próxima señal.
+        if delay > 0 and not session.get("paused"):
             await asyncio.sleep(delay)
 
 
@@ -963,6 +1004,15 @@ async def start_game(req: StartRequest) -> Dict[str, Any]:
         # [092] Andamiaje PPO: guardo el request para que _auto_advance_until_human
         # lea bot_policy/ppo_model_path sin acoplar la firma. Por defecto GOAL.
         "start_request": req,
+        # [STEP] Modo espectador: "auto" (ritmo humano) o "step" (pausado).
+        # En "step" el loop de avance se mantiene esperando hasta que el
+        # espectador pida un paso vía POST /advance. paused=True congela el
+        # loop en cuanto termina el paso en curso.
+        "spectator_mode": str(getattr(req, "spectator_mode", "auto") or "auto").lower(),
+        "paused": False,
+        # [STEP] "manual_resume"=true → el usuario pulsó ▶ Auto: el loop de
+        # modo step NO se re-pausa tras cada paso (corre hasta que pausen).
+        "manual_resume": False,
     }
 
     # Avanzar automáticamente si el primer turno es de un bot o de KING.
@@ -971,7 +1021,13 @@ async def start_game(req: StartRequest) -> Dict[str, Any]:
     # frames llegar por WebSocket a velocidad visible (no un burst final).
     if not human_ids:
         BOT_STEP_DELAY = 0.35  # segundos entre pasos en modo espectador
-        asyncio.create_task(_auto_advance_until_human(game_id, delay=BOT_STEP_DELAY))
+        # [STEP] spectator_mode="step" → nacer pausado. El loop espera (no
+        # ejecuta pasos) hasta que el frontend mande POST /advance.
+        paused = _sessions[game_id]["spectator_mode"] == "step"
+        _sessions[game_id]["paused"] = paused
+        asyncio.create_task(
+            _auto_advance_until_human(game_id, delay=BOT_STEP_DELAY)
+        )
     else:
         await _auto_advance_until_human(game_id)
 
@@ -1137,6 +1193,61 @@ async def act(req: ActRequest) -> Dict[str, Any]:
         "outcome": final_state.outcome,
         "step": session["step_idx"],
         "saved_to": session.get("saved_to"),
+    }
+
+
+@app.post("/advance")
+async def advance(req: AdvanceRequest) -> Dict[str, Any]:
+    """Control del modo espectador paso a paso (partidas 100% bots).
+
+    "step": ejecuta UN paso del bot/KING activo y vuelve a pausar el loop.
+    "resume": desmarca la pausa → el loop avanza solo (ritmo humano).
+    "pause": congela el loop en cuanto termina el paso en curso.
+    """
+    action = str(req.action or "step").lower()
+    if action not in ("step", "resume", "pause"):
+        raise HTTPException(
+            status_code=400,
+            detail="action debe ser 'step', 'resume' o 'pause'.",
+        )
+
+    session = _get_session(req.game_id)
+    state: GameState = session["state"]
+    if state.game_over:
+        raise HTTPException(status_code=400, detail="Game is already over")
+
+    if action == "step":
+        # El loop (modo step) se re-pausa solo tras cada paso; aquí solo
+        # damos la señal de una iteración y esperamos la confirmación.
+        session["paused"] = False
+        session["manual_resume"] = False
+        target = session["step_idx"] + 1
+        for _ in range(100):  # 10s de margen
+            await asyncio.sleep(0.1)
+            if session["step_idx"] >= target or session["state"].game_over:
+                break
+        if session["step_idx"] < target and not session["state"].game_over:
+            session["paused"] = True
+            raise HTTPException(
+                status_code=504,
+                detail="El loop de avance no respondió en 10s.",
+            )
+    elif action == "resume":
+        session["paused"] = False
+        session["manual_resume"] = True
+    else:  # pause
+        session["paused"] = True
+        session["manual_resume"] = False
+
+    s: GameState = session["state"]
+    return {
+        "game_id": req.game_id,
+        "action": action,
+        "paused": bool(session.get("paused")),
+        "done": bool(s.game_over),
+        "outcome": s.outcome,
+        "step": session["step_idx"],
+        "state": _state_summary(s, session),
     }
 
 

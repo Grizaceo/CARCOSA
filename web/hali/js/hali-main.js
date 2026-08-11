@@ -33,6 +33,7 @@ HALI.app = (() => {
     clientId: null,
     lastRich: null,       // snapshot para inferir eventos en live
     lastLogLen: 0,        // action_log ya procesado (live)
+    spectator: false,     // true si la partida es 100% bots (controles paso a paso)
   };
 
   const esc = (s) => String(s == null ? '' : s)
@@ -169,6 +170,12 @@ HALI.app = (() => {
       _setStatus(`Live: ${gameId} · tus asientos: ${seats.length ? seats.join(', ') : 'observador'}`);
       _log(`Conectado a la partida ${gameId}${seats.length ? ` como ${seats.join(', ')}` : ' (observador)'}`, 'lg-special');
       _syncTurn(S.live.lastFrame);
+      // [STEP] Si el server dice que la partida es 100% bots, mostrar la
+      // botonera de espectador (estado de pausa real viene en el frame).
+      if (S.live.lastFrame && S.live.lastFrame._spectatorMode === 'step') {
+        S.spectator = true;
+        _updateSpectatorControls(true);
+      }
     } catch (e) {
       _setStatus('No se pudo conectar: ' + e.message);
       S.live = null;
@@ -247,12 +254,50 @@ HALI.app = (() => {
         seed, players_config,
         draw_mode: document.getElementById('new-drawmode').value,
         client_id: _cid(),
+        spectator_mode: 'step',   // [STEP] nace pausada: avanza tú paso a paso
       });
       document.getElementById('live-game').value = res.game_id;
+      S.spectator = true;
       await connectLive(base, res.game_id);
-      _setStatus(`Espectador ${res.game_id} · seed ${seed} · 4 bots GOAL en vivo hasta game_over`);
+      _updateSpectatorControls(true);
+      _setStatus(`Espectador ${res.game_id} · seed ${seed} · ⏭ Paso a paso (pulsa ⏭ Paso para avanzar un turno)`);
     } catch (e) {
       _setStatus('No se pudo crear: ' + e.message + ' — ¿está corriendo el server? (uvicorn sim.game_server:app)');
+    }
+  }
+
+  // ── Control espectador paso a paso (partidas 100% bots) ────────────────
+  /** Muestra/oculta la botonera de espectador y resalta el modo activo. */
+  function _updateSpectatorControls(visible) {
+    const el = document.getElementById('spectator-controls');
+    if (el) el.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const paused = !!(S.live && S.live.lastFrame && S.live.lastFrame._paused);
+    for (const id of ['btn-advance-step', 'btn-advance-resume', 'btn-advance-pause']) {
+      const b = document.getElementById(id);
+      if (b) b.classList.toggle('active', id === (paused ? 'btn-advance-step' : 'btn-advance-resume'));
+    }
+  }
+
+  /** POST /advance y refresca el estado + botonera. */
+  async function spectatorAdvance(action) {
+    if (!S.live) return;
+    try {
+      const res = await S.live.advance(action);
+      _updateSpectatorControls(true);
+      if (res.done) {
+        _setStatus(`Partida terminada · ${res.outcome || ''}`);
+        return;
+      }
+      if (action === 'step') {
+        _setStatus(`Paso ejecutado (${res.step}) · pulsa ⏭ Paso para el siguiente`);
+      } else if (action === 'resume') {
+        _setStatus('▶ Avance automático · ⏸ Pausa para congelar');
+      } else {
+        _setStatus('⏸ Pausado · ⏭ Paso o ▶ Auto');
+      }
+    } catch (e) {
+      _setStatus('Avance falló: ' + e.message);
     }
   }
 
@@ -1029,6 +1074,10 @@ HALI.app = (() => {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
     on('btn-create', createGame);
     on('btn-watch-bots', watchBotsGame);
+    // [STEP] control espectador paso a paso
+    on('btn-advance-step', () => spectatorAdvance('step'));
+    on('btn-advance-resume', () => spectatorAdvance('resume'));
+    on('btn-advance-pause', () => spectatorAdvance('pause'));
     on('btn-connect', () => {
       const gid = document.getElementById('live-game').value.trim();
       if (!gid) { _setStatus('Falta el game_id'); return; }
