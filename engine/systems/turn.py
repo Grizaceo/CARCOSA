@@ -42,8 +42,10 @@ def start_new_round(state: GameState) -> None:
         state.phase = "PLAYER"
         return
 
-    state.starter_pos = (state.starter_pos + 1) % len(order)
-    state.turn_pos = state.starter_pos
+    # CANON: P1 siempre parte cada ronda (sin rotación de starter).
+    # turn_order está ordenado (sorted), así que P1 está en la posición 0.
+    state.starter_pos = 0
+    state.turn_pos = 0
     state.phase = "PLAYER"
 
     initial_pid = order[state.turn_pos]

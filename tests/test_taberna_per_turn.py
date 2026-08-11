@@ -74,31 +74,31 @@ def test_taberna_reset_per_turn():
     s = step(s, Action(actor="KING", type=ActionType.KING_ENDROUND, data={}), rng, cfg)
     
     # --- Round 2 Start ---
-    # Starter shifts to P2 (Round 2 starter = Round 1 starter + 1 = P2)
+    # CANON: P1 siempre parte cada ronda (sin rotación de starter)
     assert s.round == 2
-    assert s.starter_pos == 1
-    assert s.turn_order[s.starter_pos] == PlayerId("P2")
-    assert s.turn_pos == 1 # Starts with P2
-    
-    # P2 should be fresh (reset taberna)
-    # Check flag is cleared for P2
-    assert PlayerId("P2") not in s.taberna_used_this_turn
-    
-    # P2 acts and uses taberna again
-    s = step(s, Action(actor="P2", type=ActionType.USE_TABERNA_ROOMS, data={"room_a": "F1_R2", "room_b": "F1_R3"}), rng, cfg)
-    assert s.taberna_used_this_turn[PlayerId("P2")] is True
-    s = step(s, Action(actor="P2", type=ActionType.END_TURN, data={}), rng, cfg)
-    
-    # --- Round 2 P1 Turn ---
-    # Now it's P1's turn
-    assert s.turn_order[s.turn_pos] == PlayerId("P1")
+    assert s.starter_pos == 0
+    assert s.turn_order[s.starter_pos] == PlayerId("P1")
+    assert s.turn_pos == 0 # Starts with P1
     
     # P1 should be fresh (reset taberna)
+    # Check flag is cleared for P1
     assert PlayerId("P1") not in s.taberna_used_this_turn
-    acts = get_legal_actions(s, "P1")
-    assert any(a.type == ActionType.USE_TABERNA_ROOMS for a in acts)
     
-    # P1 uses Taberna
+    # P1 acts and uses taberna again
     s = step(s, Action(actor="P1", type=ActionType.USE_TABERNA_ROOMS, data={"room_a": "F1_R2", "room_b": "F1_R3"}), rng, cfg)
     assert s.taberna_used_this_turn[PlayerId("P1")] is True
+    s = step(s, Action(actor="P1", type=ActionType.END_TURN, data={}), rng, cfg)
+    
+    # --- Round 2 P2 Turn ---
+    # Now it's P2's turn
+    assert s.turn_order[s.turn_pos] == PlayerId("P2")
+    
+    # P2 should be fresh (reset taberna)
+    assert PlayerId("P2") not in s.taberna_used_this_turn
+    acts = get_legal_actions(s, "P2")
+    assert any(a.type == ActionType.USE_TABERNA_ROOMS for a in acts)
+    
+    # P2 uses Taberna
+    s = step(s, Action(actor="P2", type=ActionType.USE_TABERNA_ROOMS, data={"room_a": "F1_R2", "room_b": "F1_R3"}), rng, cfg)
+    assert s.taberna_used_this_turn[PlayerId("P2")] is True
     
