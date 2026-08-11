@@ -273,9 +273,18 @@ HALI.app = (() => {
     if (el) el.classList.toggle('hidden', !visible);
     if (!visible) return;
     const paused = !!(S.live && S.live.lastFrame && S.live.lastFrame._paused);
-    for (const id of ['btn-advance-step', 'btn-advance-resume', 'btn-advance-pause']) {
+    for (const id of ['btn-advance-back', 'btn-advance-step', 'btn-advance-resume', 'btn-advance-pause']) {
       const b = document.getElementById(id);
-      if (b) b.classList.toggle('active', id === (paused ? 'btn-advance-step' : 'btn-advance-resume'));
+      if (!b) continue;
+      if (id === 'btn-advance-back') {
+        // Atrás solo tiene sentido estando pausado y con pasos que deshacer
+        const canBack = paused && !!S.live && (S.live.lastFrame?.s || 0) > 0;
+        b.classList.toggle('active', false);
+        b.disabled = !canBack;
+        b.title = canBack ? 'deshace el último paso' : 'pausa la partida y avanza al menos un paso para poder retroceder';
+      } else {
+        b.classList.toggle('active', id === (paused ? 'btn-advance-step' : 'btn-advance-resume'));
+      }
     }
   }
 
@@ -291,6 +300,8 @@ HALI.app = (() => {
       }
       if (action === 'step') {
         _setStatus(`Paso ejecutado (${res.step}) · pulsa ⏭ Paso para el siguiente`);
+      } else if (action === 'back') {
+        _setStatus(`Deshecho paso ${res.step + 1} → ${res.step} · ⏭ Paso para rehacer`);
       } else if (action === 'resume') {
         _setStatus('▶ Avance automático · ⏸ Pausa para congelar');
       } else {
@@ -1075,6 +1086,7 @@ HALI.app = (() => {
     on('btn-create', createGame);
     on('btn-watch-bots', watchBotsGame);
     // [STEP] control espectador paso a paso
+    on('btn-advance-back', () => spectatorAdvance('back'));
     on('btn-advance-step', () => spectatorAdvance('step'));
     on('btn-advance-resume', () => spectatorAdvance('resume'));
     on('btn-advance-pause', () => spectatorAdvance('pause'));

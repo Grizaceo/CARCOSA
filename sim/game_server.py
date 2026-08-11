@@ -25,8 +25,10 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
+import traceback
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -281,6 +283,10 @@ def deserialize_session(d: Dict[str, Any]) -> Dict[str, Any]:
         "seed": d["seed"],
         "records": d["records"],
         "step_idx": d["step_idx"],
+        # [STEP-BACK] Sesiones restauradas no traen snapshots: se reconstruye
+        # el contenedor vacío (back solo funciona desde el punto de restauración).
+        "snapshots": {},
+        "step_lock": asyncio.Lock(),
         "human_ids": set(d["human_ids"]),
         "bot_ids": set(d["bot_ids"]),
         "seat_claims": dict(d.get("seat_claims", {})),
@@ -628,18 +634,31 @@ async def _broadcast_state(game_id: str) -> None:
 # ── Auto-advance ──────────────────────────────────────────────────────────────
 
 
-def _single_step(
+async def _single_step(
     session: Dict[str, Any],
     actor: str,
     action_type: str,
     action_data: Dict[str, Any],
     policy_label: str,
 ) -> GameState:
-    """Ejecuta un step, registra la transición, retorna el nuevo estado."""
+    """Ejecuta un step, registra la transición, retorna el nuevo estado.
+
+    Antes de mutar el estado, guarda un snapshot de (state, rng, step_idx)
+    en session["snapshots"] indexado por el step_idx ANTES del paso, para
+    poder deshacer (POST /advance back) sin re-ejecutar el PPO.
+    """
     state: GameState = session["state"]
     rng: RNG = session["rng"]
     cfg: Config = session["cfg"]
     step_idx: int = session["step_idx"]
+
+    # [STEP-BACK] Snapshot del estado PRE-paso (deepcopy: engine nunca
+    # re-utiliza estas copias, solo las restaura en back).
+    if session.get("snapshots") is not None:
+        session["snapshots"][step_idx] = {
+            "state": state.clone(),
+            "rng": copy.deepcopy(rng),
+        }
 
     at = ActionType(action_type)
     action = Action(actor=actor, type=at, data=action_data)
@@ -725,79 +744,85 @@ async def _auto_advance_until_human(game_id: str, delay: float = 0.0) -> None:
     it: int = 0
 
     while it < max_iter:
-        state: GameState = session["state"]
-        if state.game_over:
-            break
-
         # [STEP] Modo espectador pausado (spectator_mode="step" o pausa
         # manual): el loop espera en este bucle SIN ejecutar pasos hasta que
         # POST /advance desmarque `paused` (un paso por señal) o lo reanude.
+        # Fuera del lock a propósito: `back` debe poder correr mientras el
+        # loop espera pausado.
         while session.get("paused"):
             await asyncio.sleep(0.1)
-            state = session["state"]
+            if session["state"].game_over:
+                break
+        if session["state"].game_over:
+            break
+
+        async with session["step_lock"]:
+            # [STEP-BACK] Re-chequeo DENTRO del lock: si llegó un `back` (o un
+            # `pause`) mientras esperábamos, no ejecutar el paso.
+            if session.get("paused"):
+                continue
+            state: GameState = session["state"]
             if state.game_over:
                 break
-        if state.game_over:
-            break
 
-        actor: str = _active_actor(state)
-        # ¿Es humano? → parar y esperar input (solo aplica si hay humanos)
-        if has_human and actor in human_ids:
-            break
-
-        try:
-            # ¿KING?
-            if actor == "KING":
-                action = kpol.choose(state, rng)
-                legal = get_legal_actions(state, "KING")
-                if action not in legal:
-                    action = (
-                        legal[0]
-                        if legal
-                        else Action(
-                            actor="KING", type=ActionType.KING_ENDROUND, data={}
-                        )
-                    )
-                _single_step(
-                    session, "KING", action.type.value, action.data, "bot_king"
-                )
-            else:
-                # Bot
-                action = ppol.choose(state, rng)
-                # [LIVE-ACT] Capturar activaciones del policy PPO (si el policy
-                # las expone; las heurísticas tipo GOAL no tienen).
-                session["last_activations"] = getattr(ppol, "last_activations", None)
-                legal = get_legal_actions(state, actor)
-                if action not in legal:
-                    action = (
-                        legal[0]
-                        if legal
-                        else Action(actor=actor, type=ActionType.END_TURN, data={})
-                    )
-                _single_step(session, actor, action.type.value, action.data, "bot")
-        except ValueError as e:
-            # Bot eligió acción ilegal y el fallback también falló: forzar END_TURN
-            print(
-                f"[AUTO_ADVANCE] Illegal bot action for {actor}: {e}. Forcing END_TURN."
-            )
-            try:
-                _single_step(session, actor, "END_TURN", {}, "bot_fallback")
-            except ValueError as e2:
-                print(
-                    f"[AUTO_ADVANCE] END_TURN also illegal for {actor}: {e2}. Stopping loop."
-                )
+            actor: str = _active_actor(state)
+            # ¿Es humano? → parar y esperar input (solo aplica si hay humanos)
+            if has_human and actor in human_ids:
                 break
 
-        # Broadcast state after each bot action
+            try:
+                # ¿KING?
+                if actor == "KING":
+                    action = kpol.choose(state, rng)
+                    legal = get_legal_actions(state, "KING")
+                    if action not in legal:
+                        action = (
+                            legal[0]
+                            if legal
+                            else Action(
+                                actor="KING", type=ActionType.KING_ENDROUND, data={}
+                            )
+                        )
+                    await _single_step(
+                        session, "KING", action.type.value, action.data, "bot_king"
+                    )
+                else:
+                    # Bot
+                    action = ppol.choose(state, rng)
+                    # [LIVE-ACT] Capturar activaciones del policy PPO (si el policy
+                    # las expone; las heurísticas tipo GOAL no tienen).
+                    session["last_activations"] = getattr(ppol, "last_activations", None)
+                    legal = get_legal_actions(state, actor)
+                    if action not in legal:
+                        action = (
+                            legal[0]
+                            if legal
+                            else Action(actor=actor, type=ActionType.END_TURN, data={})
+                        )
+                    await _single_step(session, actor, action.type.value, action.data, "bot")
+            except ValueError as e:
+                # Bot eligió acción ilegal y el fallback también falló: forzar END_TURN
+                print(
+                    f"[AUTO_ADVANCE] Illegal bot action for {actor}: {e}. Forcing END_TURN."
+                )
+                try:
+                    await _single_step(session, actor, "END_TURN", {}, "bot_fallback")
+                except ValueError as e2:
+                    print(
+                        f"[AUTO_ADVANCE] END_TURN also illegal for {actor}: {e2}. Stopping loop."
+                    )
+                    break
+
+            # [STEP] Modo espectador paso a paso: el loop se re-pausa SOLO tras
+            # cada paso, salvo que el espectador haya pulsado ▶ Auto (manual_resume).
+            # Así una señal de /advance produce exactamente un paso, sin depender
+            # de la carrera con el poll del handler.
+            if session.get("spectator_mode") == "step" and not session.get("manual_resume"):
+                session["paused"] = True
+
+        # Broadcast state after each bot action (fuera del lock)
         await _broadcast_state(game_id)
         it += 1
-
-        # [STEP] Modo espectador paso a paso: el loop se re-pausa SOLO tras
-        # cada paso, salvo que el espectador haya pulsado ▶ Auto (manual_resume).
-        # Así una señal de /advance produce exactamente un paso, sin depender
-        # de la carrera con el poll del handler.
-        if session.get("spectator_mode") == "step" and not session.get("manual_resume"):
-            session["paused"] = True
 
         # Ritmo de espectador: pausa para que el cliente vea los frames a
         # velocidad humana. En modo pausado (paso a paso) el sleep se salta:
@@ -996,6 +1021,10 @@ async def start_game(req: StartRequest) -> Dict[str, Any]:
         "seed": req.seed,
         "records": [],
         "step_idx": 0,
+        # [STEP-BACK] Snapshots por paso (state+rng PRE-paso) + lock de sesión
+        # para serializar avance/retroceso contra el loop de auto-advance.
+        "snapshots": {},
+        "step_lock": asyncio.Lock(),
         "human_ids": human_ids,
         "bot_ids": set(bot_ids),
         "has_human": bool(human_ids),
@@ -1025,9 +1054,26 @@ async def start_game(req: StartRequest) -> Dict[str, Any]:
         # ejecuta pasos) hasta que el frontend mande POST /advance.
         paused = _sessions[game_id]["spectator_mode"] == "step"
         _sessions[game_id]["paused"] = paused
-        asyncio.create_task(
+        task = asyncio.create_task(
             _auto_advance_until_human(game_id, delay=BOT_STEP_DELAY)
         )
+
+        # [STEP-BACK] Un task de loop que muere por una excepción dejaba la
+        # partida congelada (504 en /advance) sin NINGÚN rastro en el log.
+        # Registrar el traceback del task si crashea (mejora de robustez).
+        def _log_loop_crash(t: asyncio.Task) -> None:
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc is not None:
+                print(
+                    f"[AUTO_ADVANCE] Loop de avance {game_id} crasheó:\n"
+                    + "".join(
+                        traceback.format_exception(type(exc), exc, exc.__traceback__)
+                    )
+                )
+
+        task.add_done_callback(_log_loop_crash)
     else:
         await _auto_advance_until_human(game_id)
 
@@ -1160,7 +1206,7 @@ async def act(req: ActRequest) -> Dict[str, Any]:
 
     # Ejecutar la acción del humano (step() valida legalidad)
     try:
-        _single_step(
+        await _single_step(
             session, req.actor, req.action_type, req.action_data, "human"
         )
     except ValueError as e:
@@ -1201,14 +1247,16 @@ async def advance(req: AdvanceRequest) -> Dict[str, Any]:
     """Control del modo espectador paso a paso (partidas 100% bots).
 
     "step": ejecuta UN paso del bot/KING activo y vuelve a pausar el loop.
+    "back": DESHACE el último paso restaurando el snapshot (state+rng)
+            guardado antes de ese paso. Solo funciona en modo pausado.
     "resume": desmarca la pausa → el loop avanza solo (ritmo humano).
     "pause": congela el loop en cuanto termina el paso en curso.
     """
     action = str(req.action or "step").lower()
-    if action not in ("step", "resume", "pause"):
+    if action not in ("step", "back", "resume", "pause"):
         raise HTTPException(
             status_code=400,
-            detail="action debe ser 'step', 'resume' o 'pause'.",
+            detail="action debe ser 'step', 'back', 'resume' o 'pause'.",
         )
 
     session = _get_session(req.game_id)
@@ -1216,7 +1264,39 @@ async def advance(req: AdvanceRequest) -> Dict[str, Any]:
     if state.game_over:
         raise HTTPException(status_code=400, detail="Game is already over")
 
-    if action == "step":
+    # [STEP-BACK] "back" NO desmarca la pausa: el loop está esperando en su
+    # while de pausa (sin lock), así que podemos restaurar con seguridad.
+    # Si el usuario está en ▶ Auto, pausamos primero para que el loop no
+    # avance mientras deshacemos.
+    if action == "back":
+        session["paused"] = True
+        session["manual_resume"] = False
+        await asyncio.sleep(0.05)  # dar un tick al loop para que entre en pausa
+        async with session["step_lock"]:
+            idx = session["step_idx"]
+            snap = session["snapshots"].get(idx - 1)
+            if snap is None:
+                session["paused"] = True
+                raise HTTPException(
+                    status_code=400,
+                    detail="No hay paso anterior que deshacer (estás en el paso inicial).",
+                )
+            session["state"] = snap["state"]
+            session["rng"] = snap["rng"]
+            session["step_idx"] = idx - 1
+            # El último record es el del paso que deshacemos: quitar también
+            # last_action para que el visualizador de red no pinte un paso
+            # que ya no existe.
+            if session["records"]:
+                session["records"].pop()
+            session.pop("last_action", None)
+            session.pop("last_activations", None)
+            # Poda: descartar snapshots que apuntan al futuro deshecho
+            for k in [x for x in session["snapshots"] if x >= session["step_idx"]]:
+                session["snapshots"].pop(k, None)
+        # Notificar a todos los espectadores (no solo al que pulsó)
+        await _broadcast_state(req.game_id)
+    elif action == "step":
         # El loop (modo step) se re-pausa solo tras cada paso; aquí solo
         # damos la señal de una iteración y esperamos la confirmación.
         session["paused"] = False
