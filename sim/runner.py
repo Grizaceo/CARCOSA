@@ -255,6 +255,14 @@ def make_smoke_state(seed: int = 1, cfg: Optional[Config] = None) -> GameState:
         "SPECIAL_ROOMS_SELECTED", []
     )
 
+    # 6. Sorteo canónico de escaleras (1d4 por piso) — canon: "posicionadas
+    #    en una habitación aleatoria al inicio" (reglas_simuladas.md).
+    #    Sin esto, GameState.__post_init__ deja el default F{f}_R1 y el
+    #    tablero nace siempre con las 3 escaleras en R1 (bug de setup).
+    from engine.systems.stairs import roll_stairs
+
+    roll_stairs(state, rng)
+
     return state
 
 
