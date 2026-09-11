@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from train.adaptive_finetune import compare_metrics_lexicographic
+from train._archive.adaptive_finetune import compare_metrics_lexicographic
 
 
 def _args(selector_profile: str = "default"):

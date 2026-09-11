@@ -1099,7 +1099,18 @@ HALI.app = (() => {
       const seat = document.getElementById('claim-seat').value.trim().toUpperCase();
       if (!S.live || !seat) { _setStatus('Conéctate primero e indica el asiento (P1–P4).'); return; }
       try {
-        const res = await S.live.claim([seat]);
+        let res;
+        try {
+          res = await S.live.claim([seat]);
+        } catch (e) {
+          // El host reclama todos los asientos humanos al crear la partida
+          // (hotseat P1→P2). Si el asiento ya está tomado y el jugador
+          // confirma, reintentamos con takeover — mismo patrón que el
+          // frontend 2D (web/js/main.js).
+          if (!/ocupado/i.test(e.message)) throw e;
+          if (!confirm(`${seat} está controlado por otro navegador. ¿Quitárselo? (úsalo solo si ese jugador perdió su sesión)`)) return;
+          res = await S.live.claim([seat], 'add', true);
+        }
         _setStatus(`Asientos tuyos: ${res.claimed.join(', ')}`);
         _syncTurn(S.live.lastFrame);
       } catch (e) { _setStatus(e.message); }

@@ -1,4 +1,4 @@
-from train.adaptive_finetune import _normalize_algorithm_name
+from train._archive.adaptive_finetune import _normalize_algorithm_name
 
 
 def test_normalize_algorithm_name_accepts_maskable_aliases():
