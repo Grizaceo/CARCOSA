@@ -350,21 +350,31 @@ HALI.art = (() => {
   function drawStairs(ctx, rid) {
     const c = HALI.roomCenter(rid);
     if (!c) return;
-    const p0 = iso(c.lx + 0.85, c.ly + 0.85, c.floor);
+    // Centro de la sala, ligeramente arriba para no chocar con el mazo.
+    const p0 = iso(c.lx, c.ly - 0.25, c.floor);
     ctx.save();
     ctx.translate(p0.x, p0.y);
-    // caracol de peldaños ascendentes
-    for (let i = 0; i < 6; i++) {
+    // Halo dorado sutil: la escalera es el único vínculo vertical del piso.
+    const g = ctx.createRadialGradient(0, -12, 2, 0, -12, 26);
+    g.addColorStop(0, 'rgba(212,160,23,0.16)');
+    g.addColorStop(1, 'rgba(212,160,23,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(0, -12, 24, 16, 0, 0, Math.PI * 2); ctx.fill();
+    // caracol de peldaños ascendentes (escala 1.7x, más legible)
+    for (let i = 0; i < 7; i++) {
       const a = i * 0.9;
-      const x = Math.cos(a) * 7, y = Math.sin(a) * 3.5 - i * 5;
+      const x = Math.cos(a) * 11, y = Math.sin(a) * 5.5 - i * 8.5;
       ctx.fillStyle = i % 2 ? PAL.maderaLuz : _shade(PAL.maderaLuz, 0.15);
       ctx.beginPath();
-      ctx.ellipse(x, y, 9 - i * 0.7, 3.6 - i * 0.25, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y, 13 - i * 0.9, 5.2 - i * 0.3, 0, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.strokeStyle = _shade(PAL.madera, -0.3);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, -28); ctx.stroke();
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, -46); ctx.stroke();
+    // remate dorado: indica conexión vertical (subir/bajar de piso)
+    ctx.fillStyle = PAL.oro;
+    ctx.beginPath(); ctx.ellipse(0, -48, 4.5, 2.6, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 

@@ -23,15 +23,15 @@ def test_minus5_is_reversible_and_only_limits_while_at_minus5():
         "P2": {"room": str(corridor_id(1)), "sanity": 3},
     }
 
-    # Importante: forzamos que en la próxima ronda empiece P1 (si no, P1 no podría actuar legalmente)
+    # Importante: P1 siempre parte cada ronda (CANON, sin rotación de starter)
     s = make_game_state(
         round=1,
         players=players,
         rooms=rooms,
         phase="KING",
         king_floor=1,
-        starter_pos=1,  # con 2 jugadores, _start_new_round hará (1+1)%2=0 => empieza P1
-        turn_pos=1,
+        starter_pos=0,  # P1 parte la ronda 2 (starter fijo en 0)
+        turn_pos=0,
     )
     rng = RNG(2)
 

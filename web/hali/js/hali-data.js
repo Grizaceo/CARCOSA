@@ -183,6 +183,9 @@ HALI.data = (() => {
       _stairs: state.stairs || null,
       _savedTo: state.saved_to || null,
       _pendingMotemey: state.pending_motemey_choice || null,
+      // [STEP] control de espectador: modo + estado de pausa del loop
+      _spectatorMode: state.spectator_mode || 'auto',
+      _paused: state.paused !== undefined ? !!state.paused : null,
     };
   }
 
@@ -237,6 +240,18 @@ HALI.data = (() => {
       this.lastFrame = frame;
       if (this.onFrame) this.onFrame(frame, state);
       return frame;
+    }
+
+    // ── control espectador paso a paso ──
+    /** POST /advance: 'step' | 'resume' | 'pause' (partidas 100% bots). */
+    async advance(action = 'step') {
+      const res = await fetch(`${this.base}/advance`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ game_id: this.gameId, action, client_id: this.clientId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `POST /advance → ${res.status}`);
+      return data;
     }
 
     /** Asientos de este cliente según los claims del server. */

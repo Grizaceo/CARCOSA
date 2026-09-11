@@ -33,6 +33,7 @@ HALI.app = (() => {
     clientId: null,
     lastRich: null,       // snapshot para inferir eventos en live
     lastLogLen: 0,        // action_log ya procesado (live)
+    spectator: false,     // true si la partida es 100% bots (controles paso a paso)
   };
 
   const esc = (s) => String(s == null ? '' : s)
@@ -169,6 +170,12 @@ HALI.app = (() => {
       _setStatus(`Live: ${gameId} · tus asientos: ${seats.length ? seats.join(', ') : 'observador'}`);
       _log(`Conectado a la partida ${gameId}${seats.length ? ` como ${seats.join(', ')}` : ' (observador)'}`, 'lg-special');
       _syncTurn(S.live.lastFrame);
+      // [STEP] Si el server dice que la partida es 100% bots, mostrar la
+      // botonera de espectador (estado de pausa real viene en el frame).
+      if (S.live.lastFrame && S.live.lastFrame._spectatorMode === 'step') {
+        S.spectator = true;
+        _updateSpectatorControls(true);
+      }
     } catch (e) {
       _setStatus('No se pudo conectar: ' + e.message);
       S.live = null;
@@ -247,12 +254,61 @@ HALI.app = (() => {
         seed, players_config,
         draw_mode: document.getElementById('new-drawmode').value,
         client_id: _cid(),
+        spectator_mode: 'step',   // [STEP] nace pausada: avanza tú paso a paso
       });
       document.getElementById('live-game').value = res.game_id;
+      S.spectator = true;
       await connectLive(base, res.game_id);
-      _setStatus(`Espectador ${res.game_id} · seed ${seed} · 4 bots GOAL en vivo hasta game_over`);
+      _updateSpectatorControls(true);
+      _setStatus(`Espectador ${res.game_id} · seed ${seed} · ⏭ Paso a paso (pulsa ⏭ Paso para avanzar un turno)`);
     } catch (e) {
       _setStatus('No se pudo crear: ' + e.message + ' — ¿está corriendo el server? (uvicorn sim.game_server:app)');
+    }
+  }
+
+  // ── Control espectador paso a paso (partidas 100% bots) ────────────────
+  /** Muestra/oculta la botonera de espectador y resalta el modo activo. */
+  function _updateSpectatorControls(visible) {
+    const el = document.getElementById('spectator-controls');
+    if (el) el.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const paused = !!(S.live && S.live.lastFrame && S.live.lastFrame._paused);
+    for (const id of ['btn-advance-back', 'btn-advance-step', 'btn-advance-resume', 'btn-advance-pause']) {
+      const b = document.getElementById(id);
+      if (!b) continue;
+      if (id === 'btn-advance-back') {
+        // Atrás solo tiene sentido estando pausado y con pasos que deshacer
+        const canBack = paused && !!S.live && (S.live.lastFrame?.s || 0) > 0;
+        b.classList.toggle('active', false);
+        b.disabled = !canBack;
+        b.title = canBack ? 'deshace el último paso' : 'pausa la partida y avanza al menos un paso para poder retroceder';
+      } else {
+        b.classList.toggle('active', id === (paused ? 'btn-advance-step' : 'btn-advance-resume'));
+      }
+    }
+  }
+
+  /** POST /advance y refresca el estado + botonera. */
+  async function spectatorAdvance(action) {
+    if (!S.live) return;
+    try {
+      const res = await S.live.advance(action);
+      _updateSpectatorControls(true);
+      if (res.done) {
+        _setStatus(`Partida terminada · ${res.outcome || ''}`);
+        return;
+      }
+      if (action === 'step') {
+        _setStatus(`Paso ejecutado (${res.step}) · pulsa ⏭ Paso para el siguiente`);
+      } else if (action === 'back') {
+        _setStatus(`Deshecho paso ${res.step + 1} → ${res.step} · ⏭ Paso para rehacer`);
+      } else if (action === 'resume') {
+        _setStatus('▶ Avance automático · ⏸ Pausa para congelar');
+      } else {
+        _setStatus('⏸ Pausado · ⏭ Paso o ▶ Auto');
+      }
+    } catch (e) {
+      _setStatus('Avance falló: ' + e.message);
     }
   }
 
@@ -380,6 +436,52 @@ HALI.app = (() => {
     }
     S.lastRich = rich;
     S.lastLogLen = (rawState.action_log || []).length;
+  }
+
+  // ── Visualizador de red (línea [092]) ──────────────────────────────────
+  // Acumula % de uso de acciones por bot desde los frames del WebSocket.
+  // Cuenta frame.a (action type) del actor activo; si el server emite
+  // rawState.last_action lo prefiere. Renderiza barras por jugador.
+  const ACTION_NAMES = ['MOVE','SEARCH','MEDITATE','END_TURN','SACRIFICE','ACCEPT_SACRIFICE',
+    'DISCARD_SANIDAD','ESCAPE_TRAPPED','USE_OBJECT','USE_HEALER_HEAL','USE_MOTEMEY_BUY_START',
+    'USE_MOTEMEY_BUY_CHOOSE','USE_MOTEMEY_SELL','USE_ARMORY_TAKE','USE_ARMORY_DROP','USE_YELLOW_DOORS',
+    'USE_CAPILLA','USE_BLUNT','USE_PORTABLE_STAIRS','USE_ATTACH_TALE','USE_READ_YELLOW_SIGN',
+    'USE_CAMARA_LETAL_RITUAL','USE_TABERNA_ROOMS','USE_SALON_BELLEZA','PEEK_ROOM_DECK','SKIP_PEEK','KING_ENDROUND'];
+
+  function _netVizCount(frame, rawState) {
+    if (!S.netCounts) S.netCounts = {};  // pid -> {action: count}
+    let actor = frame && frame.actor;
+    let atype = (frame && frame.a) ? frame.a : null;
+    if (!atype && rawState && rawState.last_action) {
+      actor = rawState.last_action.actor || actor;
+      atype = rawState.last_action.type || null;
+    }
+    if (!actor || !atype) return;
+    if (!S.netCounts[actor]) S.netCounts[actor] = {};
+    S.netCounts[actor][atype] = (S.netCounts[actor][atype] || 0) + 1;
+    _netVizRender();
+  }
+
+  function _netVizRender() {
+    const el = document.getElementById('net-action-usage');
+    if (!el || !S.netCounts) return;
+    let html = '';
+    for (const pid of Object.keys(S.netCounts)) {
+      const counts = S.netCounts[pid];
+      const total = Object.values(counts).reduce((a, b) => a + b, 0);
+      if (!total) continue;
+      html += `<div class="net-pid">${pid}</div>`;
+      // top 6 acciones
+      const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+      for (const [at, c] of sorted) {
+        const pct = (100 * c / total).toFixed(0);
+        const label = (typeof at === 'string' && at.startsWith('ActionType.')) ? at.replace('ActionType.', '') : at;
+        html += `<div class="net-row"><span class="net-at">${label}</span>` +
+                `<span class="net-bar"><span style="width:${pct}%"></span></span>` +
+                `<span class="net-pct">${pct}%</span></div>`;
+      }
+    }
+    el.innerHTML = html || '<span class="net-muted">sin acciones aún</span>';
   }
 
   function _float(rid, text, color) {
@@ -983,6 +1085,11 @@ HALI.app = (() => {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
     on('btn-create', createGame);
     on('btn-watch-bots', watchBotsGame);
+    // [STEP] control espectador paso a paso
+    on('btn-advance-back', () => spectatorAdvance('back'));
+    on('btn-advance-step', () => spectatorAdvance('step'));
+    on('btn-advance-resume', () => spectatorAdvance('resume'));
+    on('btn-advance-pause', () => spectatorAdvance('pause'));
     on('btn-connect', () => {
       const gid = document.getElementById('live-game').value.trim();
       if (!gid) { _setStatus('Falta el game_id'); return; }
@@ -1017,52 +1124,6 @@ HALI.app = (() => {
     document.getElementById('report-modal').addEventListener('click', (e) => {
       if (e.target.id === 'report-modal') e.target.classList.add('hidden');
     });
-
-    // ── Visualizador de red (línea [092]) ──────────────────────────────────
-    // Acumula % de uso de acciones por bot desde los frames del WebSocket.
-    // Cuenta frame.a (action type) del actor activo; si el server emite
-    // rawState.last_action lo prefiere. Renderiza barras por jugador.
-    const ACTION_NAMES = ['MOVE','SEARCH','MEDITATE','END_TURN','SACRIFICE','ACCEPT_SACRIFICE',
-      'DISCARD_SANIDAD','ESCAPE_TRAPPED','USE_OBJECT','USE_HEALER_HEAL','USE_MOTEMEY_BUY_START',
-      'USE_MOTEMEY_BUY_CHOOSE','USE_MOTEMEY_SELL','USE_ARMORY_TAKE','USE_ARMORY_DROP','USE_YELLOW_DOORS',
-      'USE_CAPILLA','USE_BLUNT','USE_PORTABLE_STAIRS','USE_ATTACH_TALE','USE_READ_YELLOW_SIGN',
-      'USE_CAMARA_LETAL_RITUAL','USE_TABERNA_ROOMS','USE_SALON_BELLEZA','PEEK_ROOM_DECK','SKIP_PEEK','KING_ENDROUND'];
-
-    function _netVizCount(frame, rawState) {
-      if (!S.netCounts) S.netCounts = {};  // pid -> {action: count}
-      let actor = frame && frame.actor;
-      let atype = (frame && frame.a) ? frame.a : null;
-      if (!atype && rawState && rawState.last_action) {
-        actor = rawState.last_action.actor || actor;
-        atype = rawState.last_action.type || null;
-      }
-      if (!actor || !atype) return;
-      if (!S.netCounts[actor]) S.netCounts[actor] = {};
-      S.netCounts[actor][atype] = (S.netCounts[actor][atype] || 0) + 1;
-      _netVizRender();
-    }
-
-    function _netVizRender() {
-      const el = document.getElementById('net-action-usage');
-      if (!el || !S.netCounts) return;
-      let html = '';
-      for (const pid of Object.keys(S.netCounts)) {
-        const counts = S.netCounts[pid];
-        const total = Object.values(counts).reduce((a, b) => a + b, 0);
-        if (!total) continue;
-        html += `<div class="net-pid">${pid}</div>`;
-        // top 6 acciones
-        const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 6);
-        for (const [at, c] of sorted) {
-          const pct = (100 * c / total).toFixed(0);
-          const label = (typeof at === 'string' && at.startsWith('ActionType.')) ? at.replace('ActionType.', '') : at;
-          html += `<div class="net-row"><span class="net-at">${label}</span>` +
-                  `<span class="net-bar"><span style="width:${pct}%"></span></span>` +
-                  `<span class="net-pct">${pct}%</span></div>`;
-        }
-      }
-      el.innerHTML = html || '<span class="net-muted">sin acciones aún</span>';
-    }
   }
 
   return { init, loadReplayObject, loadReplayText, connectLive, createGame, watchBotsGame, seek, refreshGamesList, state: S };
