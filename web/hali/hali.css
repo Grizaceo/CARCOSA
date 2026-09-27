@@ -134,6 +134,7 @@ html, body {
 .lg { padding: 1.5px 0; }
 .lg b { color: var(--palido); font-weight: 600; }
 .lg-act { font-style: italic; opacity: 0.85; }
+.lg-ability { color: #c8b07a; font-weight: 500; border-left: 2px solid #c8b07a44; padding-left: 6px; }
 .lg-info { opacity: 0.6; }
 .lg-good { color: #a8c08a; }
 .lg-bad { color: #c98a93; }

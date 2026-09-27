@@ -146,6 +146,12 @@ def _motemey_buy_choose(
             if len(state.pending_motemey_choice) == 0:
                 state.pending_motemey_choice = None
             state.motemey_event_active = False
+            state.action_log.append({
+                "event": "MOTEMEY_BUY",
+                "actor": str(pid),
+                "chosen": chosen_str,
+                "rejected": str(rejected),
+            })
 
 
 @register_special_room_action(ActionType.USE_MOTEMEY_SELL)
@@ -161,6 +167,11 @@ def _motemey_sell(
         else:
             heal_player(p, 1)
         state.motemey_event_active = False
+        state.action_log.append({
+            "event": "MOTEMEY_SELL",
+            "actor": str(pid),
+            "item": item_name,
+        })
 
 
 @register_special_room_action(ActionType.USE_YELLOW_DOORS)
@@ -175,6 +186,11 @@ def _yellow_doors(
         p.room = target.room
         apply_sanity_loss(state, target, 1, source="YELLOW_DOORS", cfg=cfg)
         enter_room_and_reveal(state, pid, p.room, from_room=from_room, cfg=cfg, rng=rng)
+        state.action_log.append({
+            "event": "YELLOW_DOORS",
+            "actor": str(pid),
+            "target": str(target_id),
+        })
 
 
 @register_special_room_action(ActionType.USE_TABERNA_ROOMS)
@@ -206,6 +222,14 @@ def _taberna_rooms(
         {"room": str(room_a), "card": str(card_a)},
         {"room": str(room_b), "card": str(card_b)},
     ]
+    cards_seen = [c for c in (card_a, card_b) if c]
+    if cards_seen:
+        state.action_log.append({
+            "event": "ROOM_PEEK",
+            "actor": str(pid),
+            "rooms": [str(room_a), str(room_b)],
+            "cards": [str(c) for c in cards_seen],
+        })
 
 
 @register_special_room_action(ActionType.USE_ARMORY_DROP)
@@ -275,6 +299,13 @@ def _capilla(
         from engine.effects.event_utils import add_status
 
         add_status(p, "PARANOIA")
+    state.action_log.append({
+        "event": "CAPILLA_HEAL",
+        "actor": str(pid),
+        "d6": d6,
+        "heal": heal_amount,
+        "paranoia": d6 == 1,
+    })
 
 
 @register_special_room_action(ActionType.USE_SALON_BELLEZA)
@@ -284,10 +315,16 @@ def _salon_belleza(
     p = state.players[pid]
     state.salon_belleza_uses += 1
     state.flags[f"PROTECCION_AMARILLO_{pid}"] = state.round + 1
-    if state.salon_belleza_uses % 2 == 0:
+    vanidad = state.salon_belleza_uses % 2 == 0
+    if vanidad:
         from engine.effects.event_utils import add_status
 
         add_status(p, "VANIDAD")
+    state.action_log.append({
+        "event": "SALON_BELLEZA",
+        "actor": str(pid),
+        "vanidad": vanidad,
+    })
 
 
 @register_special_room_action(ActionType.USE_CAMARA_LETAL_RITUAL)
@@ -326,6 +363,13 @@ def _camara_letal(
             apply_sanity_loss(state, tp, dmg, source="CAMARA_LETAL", cfg=cfg)
 
         state.flags["CAMARA_LETAL_RITUAL_COMPLETED"] = True
+        state.action_log.append({
+            "event": "CAMARA_LETAL_RITUAL",
+            "actor": str(pid),
+            "d6": d6,
+            "other": str(other_pids[0]) if other_pids else None,
+            "key_recipient": str(key_recipient),
+        })
 
         recipient = state.players[key_recipient]
         keys_in_hand = sum(pl.keys for pl in state.players.values())

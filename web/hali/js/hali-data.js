@@ -393,5 +393,5 @@ HALI.data = (() => {
     return String(outcome);
   }
 
-  return { loadReplay, distillJsonl, adaptLiveState, LiveClient, describeAction, describeOutcome };
+  return { loadReplay, distillJsonl, adaptLiveState, LiveClient, describeAction, describeOutcome, _esc, ROOM_LABEL };
 })();

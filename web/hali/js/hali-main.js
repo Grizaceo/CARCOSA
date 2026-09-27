@@ -153,6 +153,7 @@ HALI.app = (() => {
     S.live = new data.LiveClient(baseUrl, gameId, {
       clientId: _cid(),
       onFrame: (frame, rawState) => {
+        S.rawState = rawState;
         if (S.live && S.live.stairs) S.stairs = S.live.stairs;
         _processLiveChronicle(rawState);
         _applyFrame(frame, !S.view);
@@ -411,6 +412,44 @@ HALI.app = (() => {
   }
 
   /** Live: crónica desde el diff del action_log del server + eventos inferidos. */
+  function _describeEngineEvent(entry) {
+    const esc = data._esc || ((s) => String(s == null ? '': s));
+    const rl = data.ROOM_LABEL || ((rid) => esc(String(rid || '').replace('_', '·')));
+    const actor = esc(entry.actor || 'Sistema');
+    switch (entry.event) {
+      case 'CARD_REVEALED':
+        return `🎴 ${actor} revela ${esc(entry.card)} en ${rl(entry.room)}`;
+      case 'ROOM_PEEK':
+        return `👁 ${actor} espía ${entry.rooms.map(rl).join(' y ')} → ${entry.cards.map(esc).join(', ')}`;
+      case 'PEEK_RESULT':
+        return `👁 Atisbo: ${esc(entry.card)} en ${rl(entry.room)}`;
+      case 'ESCAPE_ATTEMPT':
+        return `🕸 ${actor} forcejea (d6=${entry.d6}, cordura=${entry.sanity}) → ${entry.total >= 3 ? 'LIBRE' : 'ATRAPADO'}`;
+      case 'HEALER_HEAL':
+        return `💚 ${actor} ofrece su cordura → sana a ${entry.healed.join(', ')} (+2)`;
+      case 'BLUNT_USE':
+        return `🔨 ${actor} golpea con el contundente`;
+      case 'PORTABLE_STAIRS':
+        return `🪜 ${actor} usa escaleras portátiles → piso ${entry.floor}`;
+      case 'CAPILLA_HEAL':
+        return `⛪ ${actor} reza (d6=${entry.d6}) → +${entry.heal} cordura${entry.paranoia ? ' · PARANOIA' : ''}`;
+      case 'SALON_BELLEZA':
+        return `💅 ${actor} se contempla en el Salón de Belleza${entry.vanidad ? ' · VANIDAD' : ''}`;
+      case 'YELLOW_DOORS':
+        return `🚪 ${actor} cruza las Puertas Amarillas hacia ${esc(entry.target)}`;
+      case 'MOTEMEY_BUY':
+        return `🛒 ${actor} compra ${esc(entry.chosen)} a Motemey (descarta ${esc(entry.rejected)})`;
+      case 'MOTEMEY_SELL':
+        return `💰 ${actor} vende ${esc(entry.item)} a Motemey`;
+      case 'CAMARA_LETAL_RITUAL':
+        return `🩸 ${actor} oficia el ritual (d6=${entry.d6}) → ${esc(entry.key_recipient)} obtiene la llave`;
+      case 'KING_VANISHED':
+        return `👑 El Rey ha desaparecido por ${entry.turns} turnos`;
+      default:
+        return null;
+    }
+  }
+
   function _processLiveChronicle(rawState) {
     if (!rawState) return;
     const rich = HALI.events.richFromLiveState(rawState);
@@ -423,6 +462,11 @@ HALI.app = (() => {
           if (entry.type === 'KING_ENDROUND' && entry.d6 != null) {
             _rollDice({ value: entry.d6, label: 'El Rey cierra la ronda' });
           }
+        }
+        // Eventos explícitos del engine (habilidades, cartas, habitaciones)
+        if (entry && entry.event) {
+          const desc = _describeEngineEvent(entry);
+          if (desc) _log(desc, 'lg-ability');
         }
       }
       // eventos inferidos (cartas, cordura, monstruos…)

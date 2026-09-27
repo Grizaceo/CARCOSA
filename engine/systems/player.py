@@ -160,12 +160,24 @@ def apply_player_action(
         apply_sanity_loss(s, p, 1, source="HEALER_ABILITY", cfg=cfg)
         status_choice = action.data.get("status_choice", "SANIDAD")
         others = [op for opid, op in s.players.items() if opid != pid]
+        healed = []
         for op in others:
             heal_player(op, 2)
             add_status(op, status_choice)
+            healed.append(str(op))
+        s.action_log.append({
+            "event": "HEALER_HEAL",
+            "actor": str(pid),
+            "healed": healed,
+            "status": status_choice,
+        })
 
     elif action.type == ActionType.USE_BLUNT:
         use_object(s, pid, "BLUNT", cfg, rng)
+        s.action_log.append({
+            "event": "BLUNT_USE",
+            "actor": str(pid),
+        })
     elif action.type == ActionType.USE_OBJECT:
         obj_id = action.data.get("object_id")
         if obj_id:
@@ -183,6 +195,12 @@ def apply_player_action(
                 enter_room_and_reveal(
                     s, pid, p.room, from_room=from_room, cfg=cfg, rng=rng
                 )
+                s.action_log.append({
+                    "event": "PORTABLE_STAIRS",
+                    "actor": str(pid),
+                    "direction": direction,
+                    "floor": target,
+                })
 
     cost_override: Optional[int] = None
     if action.type == ActionType.USE_BLUNT:

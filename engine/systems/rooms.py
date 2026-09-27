@@ -94,6 +94,12 @@ def enter_room_and_reveal(
     card = reveal_one(state, room)
     if card is not None:
         resolve_card_minimal(state, pid, card, cfg, rng)
+        state.action_log.append({
+            "event": "CARD_REVEALED",
+            "actor": str(pid),
+            "room": str(room),
+            "card": str(card),
+        })
 
 
 def update_umbral_flags(state: GameState, cfg) -> None:
