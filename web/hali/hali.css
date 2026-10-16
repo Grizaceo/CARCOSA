@@ -70,7 +70,7 @@ html, body {
 
 /* ── Fichas de jugadores ── */
 #hud-players {
-  position: fixed; top: 18px; right: 18px;
+  position: fixed; top: 58px; right: 18px; /* deja libre el botón de consulta */
   display: flex; flex-direction: column; gap: 8px;
   width: 208px;
   max-height: calc(100vh - 180px);
@@ -478,7 +478,7 @@ html, body {
   color: var(--oro-sucio); letter-spacing: 0.06em;
 }
 #source-panel {
-  max-height: calc(100vh - 200px);
+  max-height: max(180px, calc(100vh - 500px));
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -500,9 +500,253 @@ html, body {
   #kbd-help { display: none; }
 }
 
+/* ── Consulta contextual de reglas ─────────────────────────────────────────
+ * Hueso sobre noche, como el resto del HUD. El panel vive pegado al tablero:
+ * consultar una regla no debe sacar a nadie de la partida.
+ * ────────────────────────────────────────────────────────────────────────*/
+#btn-rules, #btn-rules-room, #btn-rules-card {
+  position: fixed;
+  z-index: 40;
+  font-family: var(--body);
+  font-size: 12px;
+  color: var(--hueso);
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 3px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+#btn-rules { top: 18px; right: 22px; }
+#btn-rules:hover, #btn-rules-room:hover, #btn-rules-card:hover { border-color: var(--oro); }
+#btn-rules:focus-visible, #btn-rules-room:focus-visible, #btn-rules-card:focus-visible,
+#rules-close:focus-visible, #rules-search:focus-visible, #rules-kind:focus-visible,
+.rule-chip:focus-visible, .rule-link:focus-visible {
+  outline: 2px solid var(--oro);
+  outline-offset: 2px;
+}
+#btn-rules-room, #btn-rules-card {
+  /* Separados en vertical: se solapaban en la misma esquina y el de la carta
+     interceptaba el clic del de la sala. */
+  right: 22px;
+  color: rgba(230,216,180,0.75);
+}
+#btn-rules-room { bottom: 18px; }
+#btn-rules-card { bottom: 54px; }
+#btn-rules-card-2 {
+  margin: 6px 0 4px;
+  font-family: var(--body);
+  font-size: 11px;
+  color: var(--oro);
+  background: none;
+  border: 1px solid var(--oro-sucio);
+  border-radius: 3px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+#rules-panel {
+  position: fixed;
+  top: 54px; right: 22px; bottom: 18px;
+  z-index: 45;
+  width: min(520px, 38vw);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--borde);
+  border-radius: 4px;
+  box-shadow: 0 10px 40px rgba(0,0,0,0.6);
+  padding: 12px;
+  overflow: hidden;
+}
+#rules-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  border-bottom: 1px solid var(--borde);
+  padding-bottom: 6px;
+}
+#rules-title { font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: 0.02em; }
+#rules-close {
+  font-size: 14px; line-height: 1;
+  color: rgba(230,216,180,0.7);
+  background: none; border: 1px solid transparent; border-radius: 3px;
+  padding: 3px 7px; cursor: pointer;
+}
+#rules-close:hover { color: var(--vino); border-color: var(--borde); }
+
+#rules-status { font-size: 11.5px; color: rgba(230,216,180,0.7); }
+#rules-status .rule-ok { color: var(--oro); }
+#rules-status .rule-err { color: #d98a86; }
+#rules-status .rule-muted { color: rgba(230,216,180,0.5); }
+
+#rules-filters { display: flex; gap: 6px; }
+#rules-search, #rules-kind {
+  flex: 1;
+  font-family: var(--body);
+  font-size: 12px;
+  color: var(--hueso);
+  background: rgba(13,11,20,0.7);
+  border: 1px solid var(--borde);
+  border-radius: 3px;
+  padding: 5px 8px;
+}
+#rules-kind { flex: 0 0 38%; }
+
+/* Dos columnas: lista de resultados y ficha. En móvil, apiladas y con scroll. */
+#rules-body {
+  flex: 1; min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(120px, 34%) 1fr;
+  gap: 10px;
+}
+#rules-results, #rules-pane {
+  overflow-y: auto; min-height: 0;
+  overflow-wrap: anywhere;
+}
+#rules-pane { display: flex; flex-direction: column; gap: 10px; }
+#rules-context { border-left: 2px solid var(--oro-sucio); padding-left: 8px; }
+
+.rule-chip {
+  display: block; width: 100%; text-align: left;
+  font-family: var(--body); font-size: 12px;
+  color: var(--hueso);
+  background: rgba(38,32,58,0.45);
+  border: 1px solid transparent;
+  border-left: 2px solid transparent;
+  border-radius: 2px;
+  padding: 5px 7px;
+  margin-bottom: 4px;
+  cursor: pointer;
+}
+.rule-chip:hover { border-color: var(--borde); }
+.rule-chip[aria-selected="true"] {
+  border-left-color: var(--oro);
+  background: rgba(212,160,23,0.12);
+}
+.rule-chip-kind {
+  display: block;
+  font-family: var(--mono); font-size: 9.5px;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--oro-sucio);
+}
+.rule-chip-name { display: block; }
+.rule-chip-id {
+  display: block;
+  font-family: var(--mono); font-size: 9.5px;
+  color: rgba(230,216,180,0.45);
+}
+
+.rule-link {
+  font-family: var(--body); font-size: 11.5px;
+  color: var(--oro);
+  background: none;
+  border: none; border-bottom: 1px dotted var(--oro-sucio);
+  padding: 1px 0; cursor: pointer;
+}
+
+.rule-head { margin-bottom: 8px; }
+.rule-name { font-family: var(--display); font-size: 16px; }
+.rule-meta { display: flex; gap: 8px; align-items: baseline; font-family: var(--mono); font-size: 10px; }
+.rule-kind { color: var(--oro-sucio); text-transform: uppercase; letter-spacing: 0.06em; }
+.rule-id { color: rgba(230,216,180,0.45); }
+.rule-variant {
+  font-size: 11px; color: var(--oro);
+  border-left: 2px solid var(--oro); padding-left: 6px; margin-bottom: 6px;
+}
+.rule-sec { margin-bottom: 9px; }
+.rule-sec-t {
+  font-family: var(--mono); font-size: 9.5px;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  color: rgba(230,216,180,0.55);
+  margin-bottom: 3px;
+}
+.rule-text { font-size: 13px; line-height: 1.5; }
+.rule-list { font-size: 12px; line-height: 1.5; padding-left: 16px; }
+.rule-list li { margin-bottom: 2px; }
+.rule-muted { font-size: 12px; color: rgba(230,216,180,0.5); font-style: italic; }
+.rule-status-tag {
+  font-family: var(--mono); font-size: 10.5px;
+  border: 1px solid var(--oro-sucio); border-radius: 2px;
+  padding: 1px 6px;
+}
+.rule-src-list { font-size: 11.5px; line-height: 1.5; }
+.rule-src { font-family: var(--mono); font-size: 11px; color: #b7c6d8; }
+.rule-src-label { color: rgba(230,216,180,0.45); font-size: 10.5px; }
+/* El original físico se marca como pendiente de cotejo, nunca como inexistente. */
+.rule-ph-estado { font-size: 11.5px; color: var(--oro); }
+.rule-ph-text {
+  font-size: 12px; font-style: italic; color: rgba(230,216,180,0.85);
+  border-left: 2px solid var(--borde); padding: 2px 0 2px 8px; margin: 4px 0;
+}
+.rule-ph-note { font-size: 10.5px; color: rgba(230,216,180,0.5); }
+
+.rule-facts {
+  display: grid; grid-template-columns: auto 1fr;
+  gap: 2px 8px; font-size: 11.5px;
+}
+.rule-fact dt { color: rgba(230,216,180,0.55); }
+.rule-fact dd { font-family: var(--mono); font-size: 11px; }
+.rule-avail { font-size: 11.5px; color: var(--oro); margin-top: 6px; }
+.rule-avail-list { font-size: 11px; color: rgba(230,216,180,0.7); padding-left: 16px; }
+.rule-note { font-size: 11px; color: var(--oro); margin-bottom: 6px; }
+.rule-timing { font-size: 11.5px; color: rgba(230,216,180,0.75); }
+.rule-src-note { font-size: 10px; color: rgba(230,216,180,0.45); margin-top: 3px; }
+#rules-note {
+  font-size: 10.5px; line-height: 1.5;
+  color: rgba(230,216,180,0.45);
+  border-top: 1px solid var(--borde);
+  padding-top: 6px;
+}
+
+@media (max-width: 900px) {
+  #btn-rules { top: 12px; right: 12px; font-size: 11px; padding: 4px 8px; }
+  #btn-rules-room { bottom: 12px; right: 12px; font-size: 11px; padding: 4px 8px; }
+  #btn-rules-card { bottom: 44px; right: 12px; font-size: 11px; padding: 4px 8px; }
+  /* A pantalla estrecha el panel ocupa todo el ancho y apila sus columnas:
+     sin desbordamiento horizontal y con scroll interno. */
+  #rules-panel {
+    top: 48px; left: 8px; right: 8px; bottom: 8px;
+    width: auto;
+    max-height: calc(100vh - 56px);
+  }
+  #rules-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 30%) minmax(0, 1fr); }
+  #rules-filters { flex-wrap: wrap; }
+  #rules-kind { flex: 1 0 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sanity-fill, .pcard { transition: none; }
   #overlay-gameover { animation: none; }
+}
+
+/* ── Mesa de análisis privada ── */
+#analysis-panel {
+  position: fixed; top: 96px; left: 275px; z-index: 12;
+  width: min(420px, calc(100vw - 515px)); max-height: calc(100vh - 210px);
+  overflow-y: auto; padding: 10px 12px; background: var(--panel);
+  border: 1px solid var(--borde); border-radius: 3px; font-size: 12px;
+  backdrop-filter: blur(4px); line-height: 1.5;
+}
+#analysis-panel summary { cursor: pointer; color: var(--oro); }
+#analysis-panel h3 { font-size: 13px; margin: 10px 0 4px; }
+#analysis-panel ul { padding-left: 18px; }
+#analysis-panel textarea { width: 100%; margin: 5px 0; padding: 6px;
+  background: var(--void); color: var(--hueso); border: 1px solid var(--borde); }
+#analysis-panel button { cursor: pointer; padding: 5px 8px; background: var(--void);
+  color: var(--oro); border: 1px solid var(--oro-sucio); }
+.analysis-hint { font-size: 11px; line-height: 1.5; opacity: .8; margin: 8px 0; }
+#analysis-body { overflow-wrap: anywhere; }
+#analysis-body .an-lead { margin: 8px 0; color: var(--oro); }
+#analysis-body .an-players { width: 100%; border-collapse: collapse; font-size: 11px; }
+#analysis-body .an-players th, #analysis-body .an-players td { padding: 5px 3px; text-align: left; border-bottom: 1px solid var(--border); }
+#analysis-body .an-src, #analysis-body .an-meta, #analysis-body .an-na-list { font-size: 10px; line-height: 1.5; opacity: .75; }
+#analysis-body .an-explain { padding: 7px 0; line-height: 1.5; }
+#analysis-body .an-reversal { padding: 8px; border-left: 3px solid var(--oro); }
+#analysis-body .an-changes li, #analysis-body .an-monsters li { margin-bottom: 6px; }
+#analysis-body .an-na { opacity: .7; }
+#net-viz-panel { display: none; } /* arquitectura histórica no verificada para la política seleccionada */
+@media (max-width: 900px) {
+  #analysis-panel { left: 8px; top: 140px; width: calc(100vw - 184px); max-height: calc(100vh - 250px); }
 }
 
 /* ── Visualizador de red (línea [092]) ── */

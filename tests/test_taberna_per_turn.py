@@ -88,16 +88,16 @@ def test_taberna_reset_per_turn():
     s = step(s, Action(actor="P1", type=ActionType.USE_TABERNA_ROOMS, data={"room_a": "F1_R2", "room_b": "F1_R3"}), rng, cfg)
     assert s.taberna_used_this_turn[PlayerId("P1")] is True
     s = step(s, Action(actor="P1", type=ActionType.END_TURN, data={}), rng, cfg)
-    
+
     # --- Round 2 P2 Turn ---
     # Now it's P2's turn
     assert s.turn_order[s.turn_pos] == PlayerId("P2")
-    
+
     # P2 should be fresh (reset taberna)
     assert PlayerId("P2") not in s.taberna_used_this_turn
     acts = get_legal_actions(s, "P2")
     assert any(a.type == ActionType.USE_TABERNA_ROOMS for a in acts)
-    
+
     # P2 uses Taberna
     s = step(s, Action(actor="P2", type=ActionType.USE_TABERNA_ROOMS, data={"room_a": "F1_R2", "room_b": "F1_R3"}), rng, cfg)
     assert s.taberna_used_this_turn[PlayerId("P2")] is True

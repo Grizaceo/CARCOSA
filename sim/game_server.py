@@ -45,8 +45,10 @@ from engine.inventory import get_inventory_limits
 from engine.legality import get_legal_actions
 from engine.rng import RNG
 from engine.state import GameState
+from engine.tension import tension_T
 from engine.transition import step
 from sim.metrics import transition_record, write_jsonl, write_jsonl_to_string
+from sim.rulebook import get_rulebook
 from sim.runner import make_smoke_state
 
 # PostgreSQL connection pool (opcional: sin asyncpg se usa filesystem)
@@ -496,6 +498,9 @@ def _state_summary(
         }
 
     summary = {
+        "umbral_node": str(cfg.UMBRAL_NODE),
+        "requested_bot_policy": (session or {}).get("requested_bot_policy"),
+        "effective_bot_policy": (session or {}).get("effective_bot_policy"),
         "game_over": state.game_over,
         "outcome": state.outcome,
         "round": state.round,
@@ -511,6 +516,12 @@ def _state_summary(
                 "floor": int(str(m.room).split("_")[0][1:])
                 if str(m.room).startswith("F")
                 else 1,
+                # Rondas restantes de stun del monstruo (engine truth:
+                # MonsterState.stunned_remaining_rounds). El Rey de Amarillo
+                # es inmune y permanece en 0.
+                "stunned_remaining_rounds": int(
+                    getattr(m, "stunned_remaining_rounds", 0)
+                ),
             }
             for m in state.monsters
         ],
@@ -536,6 +547,25 @@ def _state_summary(
         if state.motemey_deck
         else None,
         "king_floor": state.king_floor,
+        # Tensión T: valor REAL del engine (engine/tension.py::tension_T),
+        # no una aproximación del cliente. El frontend lee esto en vez de
+        # derivar T; así HALI y el motor coinciden.
+        "tension_T": float(tension_T(state, cfg)),
+        # Estado real de las cajas (engine truth: GameState.boxes /
+        # box_at_room). Cada box expone su mazo para que un lector externo
+        # reconstruya qué mazo sirve a cada sala.
+        "boxes": {
+            str(bid): {
+                "box_id": str(b.box_id),
+                "deck": {
+                    "cards": [str(c) for c in b.deck.cards],
+                    "top": b.deck.top,
+                },
+            }
+            for bid, b in state.boxes.items()
+        },
+        # Mapeo sala → box activa (engine truth: GameState.box_at_room).
+        "box_at_room": {str(rid): str(bid) for rid, bid in state.box_at_room.items()},
         "action_log": _json_safe(list(state.action_log)),
         # Estado global que el frontend necesita para render fiel al canon
         "flags": _json_safe(dict(state.flags)),
@@ -657,7 +687,7 @@ async def _single_step(
     if session.get("snapshots") is not None:
         session["snapshots"][step_idx] = {
             "state": state.clone(),
-            "rng": copy.deepcopy(rng),
+            "rng": session.pop("pre_choice_rng", copy.deepcopy(rng)),
         }
 
     at = ActionType(action_type)
@@ -720,8 +750,9 @@ async def _auto_advance_until_human(game_id: str, delay: float = 0.0) -> None:
         or "models/maskable_ppo_carcosa_final_20260805_154245.zip"
     )
     req_bot_policy = getattr(session.get("start_request"), "bot_policy", "PPO").upper()
-    if req_bot_policy == "GOAL":
-        bot_policy_name = "GOAL"
+    session["requested_bot_policy"] = req_bot_policy
+    if req_bot_policy in ("GOAL", "RANDOM"):
+        bot_policy_name = req_bot_policy
         model_path = None
     elif req_bot_policy in ("PPO", "COMMITTEE") and model_path:
         bot_policy_name = req_bot_policy
@@ -733,6 +764,8 @@ async def _auto_advance_until_human(game_id: str, delay: float = 0.0) -> None:
             f"Usando GOAL."
         )
         ppol = get_player_policy("GOAL", cfg)
+        bot_policy_name = "GOAL"
+    session["effective_bot_policy"] = bot_policy_name
     # [LIVE-ACT] Nombres de acciones para el visualizador de activaciones
     act_names = getattr(ppol, "_action_types", None)
     if act_names is not None:
@@ -770,6 +803,9 @@ async def _auto_advance_until_human(game_id: str, delay: float = 0.0) -> None:
             if has_human and actor in human_ids:
                 break
 
+            # Back replaces the session RNG; do not retain the old object.
+            rng = session["rng"]
+            session["pre_choice_rng"] = copy.deepcopy(rng)
             try:
                 # ¿KING?
                 if actor == "KING":
@@ -1146,6 +1182,16 @@ def get_state(game_id: str) -> Dict[str, Any]:
     """Retorna el estado actual de una partida."""
     session = _get_session(game_id)
     return {"game_id": game_id, "state": _state_summary(session["state"], session)}
+
+
+@app.get("/rulebook")
+def get_rulebook_endpoint() -> Dict[str, Any]:
+    """
+    Catalogo de reglas consultable (contrato docs/RULES_LOOKUP.md).
+
+    Solo lectura y estatico: no depende de ninguna partida ni toca sesiones.
+    """
+    return get_rulebook()
 
 
 @app.get("/legal/{game_id}/{actor}")

@@ -43,6 +43,18 @@ HALI.data = (() => {
     return Math.max(0, (deck.cards || []).length - (deck.top || 0));
   }
 
+  // ── Tensión: SIEMPRE el valor del motor ─────────────────────────────────
+  // engine/tension.py::tension_T. Orden de preferencia: T_pre del registro de
+  // transición → tension_T del estado → null (NO DISPONIBLE). Antes se
+  // rellenaba con 0 y el cliente aproximaba T: eso desalineaba HALI del motor.
+  function _tensionValue(rec, fs) {
+    const cands = [rec && rec.T_pre, rec && rec.T_post, fs && fs.tension_T, fs && fs.tension];
+    for (const v of cands) {
+      if (typeof v === 'number' && isFinite(v)) return +v.toFixed(4);
+    }
+    return null; // el panel de análisis debe decir "no disponible"
+  }
+
   function _frameFromRecord(rec) {
     const fs = rec.full_state;
     const P = {};
@@ -76,17 +88,37 @@ HALI.data = (() => {
     return {
       s: rec.step, r: rec.round, ph: rec.phase, actor: rec.actor,
       a: { t: rec.action_type, d: rec.action_data || {} },
-      T: typeof rec.T_pre === 'number' ? +rec.T_pre.toFixed(4) : 0,
+      T: _tensionValue(rec, fs),
       k: fs.king_floor || 1,
       fk: fs.false_king_floor != null ? fs.false_king_floor : null,
       kd: fs.keys_destroyed || 0,
       P,
-      M: (fs.monsters || []).map((m) => [m.monster_id, m.room, m.stunned_remaining_rounds | 0]),
+      M: (fs.monsters || []).map((m) => [m.monster_id, m.room,
+        typeof m.stunned_remaining_rounds === 'number' ? (m.stunned_remaining_rounds | 0) : null]),
       D, SP,
       ev: rec.sanity_loss_events || [],
+      // Cajas reales del engine: {boxId: cartas restantes} + sala → caja.
+      // Sin esto, un replay antiguo no puede informar de qué mazo sirve a
+      // cada sala; el panel lo declara "no disponible" en vez de inventarlo.
+      B: _boxesRemaining(fs),
+      BR: fs.box_at_room ? Object.fromEntries(
+        Object.entries(fs.box_at_room).map(([rid, bid]) => [String(rid), String(bid)])) : null,
+      ktw: typeof fs.keys_to_win === 'number' ? fs.keys_to_win : null,
       done: !!rec.done,
       outcome: rec.outcome,
     };
+  }
+
+  /** {boxId: cartas restantes} a partir del estado del engine (o null). */
+  function _boxesRemaining(fs) {
+    if (!fs || !fs.boxes) return null;
+    const out = {};
+    for (const [bid, b] of Object.entries(fs.boxes)) {
+      const deck = b && b.deck;
+      if (!deck) continue;
+      out[String(bid)] = Math.max(0, (deck.cards || []).length - (deck.top || 0));
+    }
+    return Object.keys(out).length ? out : null;
   }
 
   function distillJsonl(text) {
@@ -159,10 +191,13 @@ HALI.data = (() => {
         SP[rid] = [room.special_card_id, !!room.special_revealed, !!room.special_destroyed];
       }
     }
-    // La API live no expone la tensión del engine: aproximación monótona
-    const sanities = Object.values(players).map((p) => p.sanity);
-    const minS = sanities.length ? Math.min(...sanities) : 5;
-    const T = Math.max(0, Math.min(1, 0.08 * (state.round || 1) + 0.07 * Math.max(0, -minS)));
+    // Tensión: la API live SÍ expone el valor real del engine (tension_T,
+    // engine/tension.py::tension_T). Antes se aproximaba en el cliente con una
+    // fórmula monótona inventada (0.08*ronda + 0.07*cordura mínima), que
+    // desalineaba HALI del motor. Ahora se lee el valor real; si el servidor
+    // no lo manda, es null = "no disponible" (nunca una estimación).
+    const T = typeof state.tension_T === 'number' && isFinite(state.tension_T)
+      ? +state.tension_T.toFixed(4) : null;
 
     return {
       s: stepIdx != null ? stepIdx : (state.step || 0),
@@ -175,10 +210,21 @@ HALI.data = (() => {
       fk: state.false_king_floor,
       kd: state.keys_destroyed || 0,
       P: players,
-      M: (state.monsters || []).map((m) => [m.monster_id || m.id, m.room, 0]),
+      // stun real del engine: MonsterState.stunned_remaining_rounds.
+      // Antes iba fijo a 0 (HALI pintaba monstruos como si nunca estuvieran
+      // aturdidos). El Rey de Amarillo es inmune y se queda en 0 por sí solo.
+      M: (state.monsters || []).map((m) => [
+        m.monster_id || m.id, m.room,
+        typeof m.stunned_remaining_rounds === 'number' ? (m.stunned_remaining_rounds | 0) : null,
+      ]),
       D, SP,
       done: !!state.game_over,
       outcome: state.outcome,
+      // Cajas reales: {boxId: restantes} + sala → caja (engine truth).
+      B: _boxesRemaining(state),
+      BR: state.box_at_room ? Object.fromEntries(
+        Object.entries(state.box_at_room).map(([rid, bid]) => [String(rid), String(bid)])) : null,
+      ktw: typeof state.keys_to_win === 'number' ? state.keys_to_win : null,
       _seats: state.seats || null,
       _stairs: state.stairs || null,
       _savedTo: state.saved_to || null,
@@ -186,6 +232,11 @@ HALI.data = (() => {
       // [STEP] control de espectador: modo + estado de pausa del loop
       _spectatorMode: state.spectator_mode || 'auto',
       _paused: state.paused !== undefined ? !!state.paused : null,
+      // Políticas del servidor (si vienen): la pedida al crear la partida y la
+      // que el servidor cargó de verdad. El panel las muestra tal cual y las
+      // declara "no disponible" si el payload no las trae.
+      _policyRequested: state.requested_bot_policy != null ? String(state.requested_bot_policy) : null,
+      _policyEffective: state.effective_bot_policy != null ? String(state.effective_bot_policy) : null,
     };
   }
 
@@ -201,6 +252,7 @@ HALI.data = (() => {
       this._pollTimer = null;
       this.stairs = null;
       this.lastFrame = null;
+      this._closed = false;
     }
 
     // ── estáticos: lobby ──
@@ -235,6 +287,7 @@ HALI.data = (() => {
     }
 
     _emit(state) {
+      if (this._closed) return null;
       const frame = adaptLiveState(state);
       if (frame._stairs) this.stairs = frame._stairs;
       this.lastFrame = frame;
@@ -323,7 +376,7 @@ HALI.data = (() => {
           try {
             const msg = JSON.parse(ev.data);
             if (msg.type === 'state_update' && msg.state) this._emit(msg.state);
-          } catch (e) { /* ping u otros */ }
+          } catch (e) { this.onError(e); }
         };
         this.ws.onclose = () => this._startPolling();
         this.ws.onerror = () => { try { this.ws.close(); } catch (e) {} };
@@ -333,11 +386,12 @@ HALI.data = (() => {
     }
 
     _startPolling() {
-      if (this._pollTimer) return;
+      if (this._closed || this._pollTimer) return;
       this._pollTimer = setInterval(() => this.fetchState().catch(this.onError), 3000);
     }
 
     close() {
+      this._closed = true;
       if (this.ws) try { this.ws.close(); } catch (e) {}
       if (this._pollTimer) clearInterval(this._pollTimer);
       this._pollTimer = null;

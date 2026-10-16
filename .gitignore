@@ -34,6 +34,9 @@ models_bc/
 models_gpu/
 models/
 
+# ─── Configuración privada de herramientas ────────────────────────────────────
+/.mcp.json
+
 # ─── Claude Code ──────────────────────────────────────────────────────────────
 .claude/
 

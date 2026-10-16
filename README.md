@@ -32,12 +32,17 @@ El repositorio combina tres capas:
 ### Server multijugador (recomendado para jugar)
 
 ```bash
-cd ~/.hermes/workspace/ACTIVE/CARCOSA
+cd /ruta/a/CARCOSA
 pip install -e .            # entorno con FastAPI/uvicorn
-CONDA_NO_PLUGINS=true uvicorn sim.game_server:app --host 0.0.0.0 --port 8765
+CONDA_NO_PLUGINS=true uvicorn sim.game_server:app --host 127.0.0.1 --port 8765
 ```
 
 Luego abre en el navegador:
+
+> **Seguridad:** este servidor está pensado para pruebas cooperativas en un entorno
+> de confianza. La API expone estado oculto del tablero y no ofrece autenticación
+> robusta. El inicio rápido escucha solo en loopback; no lo expongas a Internet
+> sin revisar autenticación, autorización y filtrado del estado por jugador.
 
 - `http://localhost:8765/` → frontend 2D (playtest)
 - `http://localhost:8765/hali` → frontend isométrico 2.5D

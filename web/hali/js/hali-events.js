@@ -64,12 +64,18 @@ HALI.events = (() => {
         specialRevealed: !!r.special_revealed,
         specialDestroyed: !!r.special_destroyed,
       };
-      // /state no expone boxes: clave por habitación. La rotación del fin de
-      // ronda se neutraliza saltando la inferencia de cartas en fase KING.
-      if (r.deck) {
+      // Compatibilidad con /state antiguo sin cajas; si están presentes,
+      // se siguen por identidad para que una rotación no parezca una revelación.
+      if (r.deck && !state.boxes) {
         decks['room:' + rid] = { top: r.deck.top || 0, cards: r.deck.cards || [] };
         boxRoom['room:' + rid] = rid;
       }
+    }
+    for (const [rid, bid] of Object.entries(state.box_at_room || {})) {
+      const box = (state.boxes || {})[bid];
+      if (!box || !box.deck) continue;
+      decks[bid] = { top: box.deck.top || 0, cards: box.deck.cards || [] };
+      boxRoom[bid] = rid;
     }
     return {
       players, rooms, decks, boxRoom,
@@ -84,6 +90,10 @@ HALI.events = (() => {
   function infer(prev, curr) {
     if (!prev || !curr) return [];
     const ev = [];
+    const newLog = (curr.log || []).slice((prev.log || []).length);
+    const revealed = newLog.filter((entry) => entry && entry.event === 'CARD_REVEALED');
+    for (const entry of revealed)
+      ev.push({ t: 'CARD', p: entry.actor || null, room: entry.room, card: String(entry.card) });
 
     // especiales develadas / destruidas
     for (const [rid, cr] of Object.entries(curr.rooms)) {
@@ -105,6 +115,7 @@ HALI.events = (() => {
         const pd = (prev.decks || {})[bid];
         if (!pd) continue;
         const rid = (prev.boxRoom || {})[bid] || (curr.boxRoom || {})[bid];
+        if (revealed.some((entry) => entry.room === rid)) continue;
         for (let k = pd.top; k < cd.top && k < pd.cards.length; k++) {
           const who = Object.keys(curr.players).find((pid) => curr.players[pid].room === rid)
             || Object.keys(prev.players).find((pid) => prev.players[pid].room === rid) || null;
@@ -114,7 +125,6 @@ HALI.events = (() => {
     }
 
     // eventos explícitos nuevos del action_log del engine
-    const newLog = (curr.log || []).slice((prev.log || []).length);
     for (const entry of newLog) {
       if (!entry || !entry.event) continue;
       if (entry.event === 'PEEK_RESULT') ev.push({ t: 'PEEK', room: entry.room, card: entry.card });
@@ -179,19 +189,21 @@ HALI.events = (() => {
       case 'CARD': {
         const e = C.lookup(ev.card);
         const head = `🔎 <b>${esc(ev.p || '?')}</b> revela en ${R(ev.room)}: <b>${esc(C.pretty(ev.card))}</b> ${C.icon(ev.card)}`;
-        const body = e && e.desc ? `<div class="log-card ${C.kind(ev.card)}-k">${e.desc}</div>` : '';
-        return { cls: 'lg-card', html: head + body };
+        // El efecto legacy no está cotejado: la crónica conserva el hecho
+        // observado y enlaza al catálogo del servidor, sin repetir otra regla.
+        return { cls: 'lg-card', html: head + ruleLink(HALI.rules.refForCardId(ev.card), C.pretty(ev.card)) };
       }
       case 'PEEK':
         return { cls: 'lg-info', html: `👁 Se atisba en ${R(ev.room)}: <b>${esc(C.pretty(ev.card))}</b> ${C.icon(ev.card)}` };
       case 'SPECIAL':
-        return { cls: 'lg-special', html: `🗺 ${ev.p ? `<b>${esc(ev.p)}</b> devela` : 'Se devela'} la habitación especial <b>${esc(String(ev.id).replace(/_/g, ' '))}</b> en ${R(ev.room)}` };
+        // La develación ES la información pública: aquí sí se puede consultar.
+        return { cls: 'lg-special', html: `🗺 ${ev.p ? `<b>${esc(ev.p)}</b> devela` : 'Se devela'} la habitación especial <b>${esc(String(ev.id).replace(/_/g, ' '))}</b> en ${R(ev.room)}${ruleLink(HALI.rules.refForRoom(ev.id), String(ev.id))}` };
       case 'SPECIAL_DESTROYED':
         return { cls: 'lg-bad', html: `💥 Un monstruo destruye <b>${esc(String(ev.id).replace(/_/g, ' '))}</b> en ${R(ev.room)}` };
       case 'MONSTER': {
         const e = C.lookup('MONSTER:' + ev.m) || C.lookup(ev.m);
-        const body = e && e.desc ? `<div class="log-card monster-k">${e.desc}</div>` : '';
-        return { cls: 'lg-bad', html: `👾 <b>${esc((e && e.name) || ev.m)}</b> aparece en ${R(ev.room)}` + body };
+        return { cls: 'lg-bad', html: `👾 <b>${esc((e && e.name) || ev.m)}</b> aparece en ${R(ev.room)}`
+          + ruleLink(HALI.rules.refForMonster(ev.m), (e && e.name) || ev.m) };
       }
       case 'MONSTER_GONE':
         return { cls: 'lg-info', html: `🕳 ${esc(ev.m)} abandona el tablero` };
@@ -228,5 +240,13 @@ HALI.events = (() => {
     }
   }
 
-  return { richFromFullState, richFromLiveState, infer, format };
+  /** Enlace «regla» para la crónica. No reescribe la línea: la remata con un
+   * botón que abre el panel. Solo para entidades ya reveladas por el evento. */
+  function ruleLink(ref, label) {
+    if (!ref || !HALI.rules) return '';
+    return ` <button type="button" class="rule-link" data-rule-ref="${HALI.rules.esc(ref)}"`
+      + ` title="Consultar la regla de ${HALI.rules.esc(label || '')}">regla</button>`;
+  }
+
+  return { richFromFullState, richFromLiveState, infer, format, ruleLink };
 })();

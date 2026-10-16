@@ -24,6 +24,14 @@
   <!-- Fichas de las Pobres Almas -->
   <div id="hud-players"></div>
 
+  <!-- Consulta contextual de reglas (no sale de la partida) -->
+  <button id="btn-rules" type="button" aria-expanded="false" aria-controls="rules-panel"
+    title="Consultar una regla sin salir de la partida">📖 Consultar reglas</button>
+  <button id="btn-rules-room" type="button" title="Consultar la regla de esta sala (Shift+clic en el tablero)"
+    aria-label="Consultar la regla de la sala">🔍 Sala</button>
+  <button id="btn-rules-card" type="button" title="Consultar la regla de la carta revelada"
+    aria-label="Consultar la regla de la carta revelada">🔍 Carta</button>
+
   <!-- Panel de partida -->
   <details id="source-panel" open>
     <summary>Partida</summary>
@@ -46,8 +54,15 @@
         <option value="FIXED">roles fijos</option>
       </select>
     </div>
+    <label class="sp-label" for="new-bot-policy">política de bots (no equivale a un novato humano)</label>
+    <select id="new-bot-policy">
+      <option value="GOAL">GOAL · heurístico, reproducible</option>
+      <option value="RANDOM">Aleatorio · sin estrategia (no modelo de novato)</option>
+      <option value="PPO">PPO · red local (puede usar fallback)</option>
+    </select>
+    <p class="analysis-hint">Para jugar como novato: elige «yo» en los cuatro asientos. Consulta roles, objetos y estados pulsando sus fichas; Shift+clic consulta una sala sin moverte.</p>
     <button id="btn-create">Crear y jugar</button>
-    <button id="btn-watch-bots" title="partida 100% bots GOAL, espectador en vivo">▶ Ver 4 bots (espectador)</button>
+    <button id="btn-watch-bots" title="Cuatro bots con la política elegida; nace pausada">▶ Ver 4 bots (espectador)</button>
 
     <div class="divider"></div>
     <div class="sp-label">unirse a una partida</div>
@@ -94,6 +109,8 @@
       </div>
     </div>
     <div id="card-desc"></div>
+    <button id="btn-rules-card-2" type="button" class="hidden"
+      title="Consultar la regla verificada de esta carta">📖 Consultar la regla</button>
     <div id="card-where">—</div>
   </div>
 
@@ -109,8 +126,18 @@
     </span>
   </div>
 
-  <!-- Visualizador de red (línea [092]) -->
-  <details id="net-viz-panel" open>
+  <!-- Mesa de análisis: hechos observados, nunca razones inferidas -->
+  <details id="analysis-panel">
+    <summary>🧭 Analizar este paso · guía de lectura</summary>
+    <div id="analysis-body"><p>Crea una partida o carga un replay para inspeccionar el estado.</p></div>
+    <label for="analysis-note">Pregunta o discrepancia con el original físico</label>
+    <textarea id="analysis-note" rows="3" maxlength="4000" placeholder="¿Qué nos sorprendió en este paso? ¿Qué dice la carta física?"></textarea>
+    <button id="btn-export-analysis" type="button">Descargar nota y estado observado</button>
+    <p class="analysis-hint">Guarda también la partida para reproducirla. La nota se descarga en tu PC; no se envía a un tercero. Los bots no están validados como jugadores novatos.</p>
+  </details>
+
+  <!-- Visualizador técnico: no representa motivos de una decisión -->
+  <details id="net-viz-panel">
     <summary>🔬 Visualizador de red de bots</summary>
     <div class="sp-label">arquitectura (CarcosaPolicyNet)</div>
     <div class="net-arch">
@@ -190,11 +217,42 @@
     </div>
   </div>
 
+  <!-- Panel de reglas: persistente, buscable, sin abandonar la mesa -->
+  <aside id="rules-panel" class="hidden" role="region" aria-labelledby="rules-title">
+    <header id="rules-head">
+      <h2 id="rules-title">Reglas de Carcosa</h2>
+      <button id="rules-close" type="button" aria-label="Cerrar el panel de reglas">✕</button>
+    </header>
+    <p id="rules-status" aria-live="polite">—</p>
+    <div id="rules-filters">
+      <input id="rules-search" type="search" autocomplete="off" spellcheck="false"
+        placeholder="Buscar regla (no importa si lleva acentos)"
+        aria-label="Buscar una regla por nombre, identificador o alias">
+      <select id="rules-kind" aria-label="Filtrar reglas por categoría">
+        <option value="">Todos los tipos</option>
+      </select>
+    </div>
+    <div id="rules-body">
+      <div id="rules-results" role="listbox" aria-label="Resultados de la búsqueda"></div>
+      <div id="rules-pane">
+        <div id="rules-context"></div>
+        <div id="rules-detail"></div>
+      </div>
+    </div>
+    <p id="rules-note">El texto de cada regla viene del catálogo del servidor (GET /rulebook) y describe la
+      implementación digital. La disponibilidad solo consta si el servidor la ofrece (GET /legal); el original
+      físico está pendiente de cotejo.</p>
+  </aside>
+
+  <!-- hali-rules.js va DESPUÉS de hali-core.js: éste publica el objeto `HALI`
+       y las variables `const` de un script clásico sombran la propiedad global. -->
   <script src="js/hali-core.js"></script>
+  <script src="js/hali-rules.js"></script>
   <script src="js/hali-art.js"></script>
   <script src="js/hali-cards.js"></script>
   <script src="js/hali-events.js"></script>
   <script src="js/hali-data.js"></script>
+  <script src="js/hali-analysis.js"></script>
   <script src="js/hali-main.js"></script>
 </body>
 </html>

@@ -298,13 +298,19 @@ class GameState:
                 last_minus5_round=pdata.get("last_minus5_round", -1),
                 object_slots_penalty=pdata.get("object_slots_penalty", 0),
                 shield=pdata.get("shield", 0),
+                role_id=pdata.get("role_id", "DEFAULT"),
+                double_roll_used_this_turn=pdata.get("double_roll_used_this_turn", False),
+                free_move_used_this_turn=pdata.get("free_move_used_this_turn", False),
             )
 
         roles_assigned_data = d.get("roles_assigned", {})
         roles_assigned = {str(k): str(v) for k, v in roles_assigned_data.items()}
 
         monsters = [
-            MonsterState(monster_id=m["monster_id"], room=RoomId(m["room"]))
+            MonsterState(
+                monster_id=m["monster_id"], room=RoomId(m["room"]),
+                stunned_remaining_rounds=m.get("stunned_remaining_rounds", 0),
+            )
             for m in d.get("monsters", [])
         ]
 
@@ -408,6 +414,7 @@ class GameState:
             game_over=bool(d.get("game_over", False)),
             outcome=d.get("outcome", None),
             keys_destroyed=int(d.get("keys_destroyed", 0)),
+            discard_pile=[CardId(x) for x in d.get("discard_pile", [])],
             # B2: MOTEMEY
             motemey_deck=motemey_deck,
             motemey_event_active=bool(d.get("motemey_event_active", False)),

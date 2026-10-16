@@ -112,6 +112,8 @@ HALI.app = (() => {
     S.legal = []; S.legalActor = null;
     S.lastRich = null; S.lastLogLen = 0;
     _renderActionBar([]);
+    S.spectator = false;
+    _updateSpectatorControls(false);
     _clearLog();
     _log(`Crónica de la partida — seed ${session.meta.seed}, ${session.frames.length} pasos`, 'lg-special');
     _applyFrame(session.frames[0], true);
@@ -145,6 +147,11 @@ HALI.app = (() => {
   async function connectLive(baseUrl, gameId) {
     S.session = null;
     if (S.live) S.live.close();
+    S.view = null; S.rawState = null;
+    S.legal = []; S.legalActor = null;
+    S.spectator = false;
+    _updateSpectatorControls(false);
+    _renderActionBar([]);
     document.getElementById('timeline-bar').classList.add('hidden');
     S.anim.clear();
     S.outcomeShown = false;
@@ -152,6 +159,7 @@ HALI.app = (() => {
     S.lastRich = null; S.lastLogLen = 0;
     S.live = new data.LiveClient(baseUrl, gameId, {
       clientId: _cid(),
+      onError: (e) => _setStatus('Error de conexión live: ' + e.message),
       onFrame: (frame, rawState) => {
         S.rawState = rawState;
         if (S.live && S.live.stairs) S.stairs = S.live.stairs;
@@ -170,17 +178,20 @@ HALI.app = (() => {
       const seats = S.live.mySeats();
       _setStatus(`Live: ${gameId} · tus asientos: ${seats.length ? seats.join(', ') : 'observador'}`);
       _log(`Conectado a la partida ${gameId}${seats.length ? ` como ${seats.join(', ')}` : ' (observador)'}`, 'lg-special');
-      _syncTurn(S.live.lastFrame);
+      const legalReady = await _syncTurn(S.live.lastFrame);
       // [STEP] Si el server dice que la partida es 100% bots, mostrar la
       // botonera de espectador (estado de pausa real viene en el frame).
       if (S.live.lastFrame && S.live.lastFrame._spectatorMode === 'step') {
         S.spectator = true;
         _updateSpectatorControls(true);
       }
+      return legalReady !== false;
     } catch (e) {
       _setStatus('No se pudo conectar: ' + e.message);
+      if (S.live) S.live.close();
       S.live = null;
       document.getElementById('live-tools').classList.add('hidden');
+      return false;
     }
   }
 
@@ -188,6 +199,7 @@ HALI.app = (() => {
   async function _syncTurn(frame) {
     if (!S.live) return;
     const mine = S.live.myTurnActor(frame);
+    _rulesOnLegal(mine ? S.legal : null, mine);
     if (!mine) {
       S.legal = []; S.legalActor = null;
       _renderActionBar([]);
@@ -200,8 +212,12 @@ HALI.app = (() => {
       if (S.live && S.live.myTurnActor() === mine) {
         S.legal = legal; S.legalActor = mine;
         _renderActionBar(legal);
+        _rulesOnLegal(legal, mine);
       }
-    } catch (e) { /* reintentará con el próximo frame */ }
+    } catch (e) {
+      _setStatus('No se pudieron cargar las acciones legales: ' + e.message);
+      return false;
+    }
   }
 
   async function _doAct(action) {
@@ -233,11 +249,12 @@ HALI.app = (() => {
       _setStatus('Creando partida…');
       const res = await data.LiveClient.startGame(base, {
         seed, players_config,
+        bot_policy: document.getElementById('new-bot-policy').value,
         draw_mode: document.getElementById('new-drawmode').value,
         client_id: _cid(),
       });
       document.getElementById('live-game').value = res.game_id;
-      await connectLive(base, res.game_id);
+      if (!await connectLive(base, res.game_id)) return;
       _setStatus(`Partida ${res.game_id} · seed ${seed} · comparte el game_id para asientos remotos`);
     } catch (e) {
       _setStatus('No se pudo crear: ' + e.message + ' — ¿está corriendo el server? (uvicorn sim.game_server:app)');
@@ -253,13 +270,14 @@ HALI.app = (() => {
       _setStatus('Creando partida 100% bots (espectador)…');
       const res = await data.LiveClient.startGame(base, {
         seed, players_config,
+        bot_policy: document.getElementById('new-bot-policy').value,
         draw_mode: document.getElementById('new-drawmode').value,
         client_id: _cid(),
         spectator_mode: 'step',   // [STEP] nace pausada: avanza tú paso a paso
       });
       document.getElementById('live-game').value = res.game_id;
       S.spectator = true;
-      await connectLive(base, res.game_id);
+      if (!await connectLive(base, res.game_id)) return;
       _updateSpectatorControls(true);
       _setStatus(`Espectador ${res.game_id} · seed ${seed} · ⏭ Paso a paso (pulsa ⏭ Paso para avanzar un turno)`);
     } catch (e) {
@@ -294,6 +312,7 @@ HALI.app = (() => {
     if (!S.live) return;
     try {
       const res = await S.live.advance(action);
+      await S.live.fetchState();
       _updateSpectatorControls(true);
       if (res.done) {
         _setStatus(`Partida terminada · ${res.outcome || ''}`);
@@ -311,6 +330,25 @@ HALI.app = (() => {
     } catch (e) {
       _setStatus('Avance falló: ' + e.message);
     }
+  }
+
+  function exportAnalysisNote() {
+    if (!S.view) { _setStatus('Primero crea una partida o carga un replay.'); return; }
+    const observation = HALI.analysis.observation(S.view, {
+      session: S.session, state: S.live ? S.rawState : null,
+    });
+    const payload = {
+      format: 'carcosa-analysis-note-v1',
+      game_id: S.live ? S.live.gameId : null,
+      note: document.getElementById('analysis-note').value,
+      observation,
+      limitation: 'Hechos observados; no razones del bot. Catálogo digital actual, original físico pendiente de cotejo.',
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'}));
+    const a = document.createElement('a'); a.href = url;
+    a.download = `carcosa-nota-paso-${S.view.s ?? 'replay'}.json`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    _setStatus('Nota descargada en tu PC. Guarda también la partida para conservar el replay.');
   }
 
   async function saveCurrentGame() {
@@ -397,6 +435,13 @@ HALI.app = (() => {
     }
 
     _renderHUD(frame);
+    if (snap) S.analysisPrevious = null;
+    else if (!prev || prev.s !== frame.s) S.analysisPrevious = prev;
+    S.analysisReport = HALI.analysis.report(S.analysisPrevious, frame, {
+      session: S.session, state: S.live ? S.rawState : null,
+      describeAction: data.describeAction,
+    });
+    document.getElementById('analysis-body').innerHTML = HALI.analysis.renderHtml(S.analysisReport);
     if (S.session) {
       if (snap) {
         _rebuildLog();
@@ -453,6 +498,24 @@ HALI.app = (() => {
   function _processLiveChronicle(rawState) {
     if (!rawState) return;
     const rich = HALI.events.richFromLiveState(rawState);
+    const log = rawState.action_log || [];
+    if (log.length < S.lastLogLen) {
+      // Undo restores a snapshot: inverse deltas are NOT new game events.
+      _clearLog();
+      for (const entry of log) {
+        if (entry && entry.type && entry.actor)
+          _log(data.describeAction({ actor: entry.actor, r: entry.round, a: { t: entry.type, d: entry.data || {} } }), 'lg-act');
+        if (entry && entry.event) {
+          const desc = _describeEngineEvent(entry);
+          if (desc) _log(desc, 'lg-ability');
+        }
+      }
+      S.lastRich = rich;
+      S.lastLogLen = log.length;
+      S.revealedCard = null;
+      document.getElementById('card-panel').classList.add('hidden');
+      return;
+    }
     if (S.lastRich) {
       // acciones nuevas del log del engine (incluye bots y fase del Rey)
       const newEntries = (rawState.action_log || []).slice(S.lastLogLen);
@@ -463,8 +526,8 @@ HALI.app = (() => {
             _rollDice({ value: entry.d6, label: 'El Rey cierra la ronda' });
           }
         }
-        // Eventos explícitos del engine (habilidades, cartas, habitaciones)
-        if (entry && entry.event) {
+        // CARD_REVEALED se narra una sola vez por events.infer.
+        if (entry && entry.event && entry.event !== 'CARD_REVEALED') {
           const desc = _describeEngineEvent(entry);
           if (desc) _log(desc, 'lg-ability');
         }
@@ -729,7 +792,11 @@ HALI.app = (() => {
       const chip = (o, isSoul) => {
         const e = HALI.cards.lookup(o);
         const charge = p.oc && p.oc[o] != null ? `<sup>${esc(p.oc[o])}</sup>` : '';
-        return `<span class="chip${isSoul ? ' soul' : ''}" title="${esc((e && e.name) || o)}${isSoul ? ' (alma vinculada)' : ''}">${HALI.cards.icon(o)}${charge}</span>`;
+        const ref = HALI.rules.refForObject(o);
+        return `<button type="button" class="chip${isSoul ? ' soul' : ''}" data-rule-ref="${HALI.rules.esc(ref)}"`
+          + ` title="${esc((e && e.name) || o)}${isSoul ? ' (alma vinculada)' : ''}"`
+          + ` aria-label="${HALI.rules.esc('Consultar la regla de ' + ((e && e.name) || o))}">`
+          + `${HALI.cards.icon(o)}${charge}</button>`;
       };
       const slotsHtml =
         normal.map((o) => chip(o, false)).join('') +
@@ -738,6 +805,7 @@ HALI.app = (() => {
 
       const el = document.createElement('div');
       el.className = 'pcard' + (frame.actor === pid ? ' active' : '') + (p.atMinus5 ? ' broken' : '');
+      el.dataset.rulePid = pid; // rol, objetos y estados conservan su dueño
       el.innerHTML = `
         <div class="pcard-head">
           <span class="pcard-dot" style="background:${art.PAL.players[pid] || '#888'}"></span>
@@ -752,7 +820,13 @@ HALI.app = (() => {
           <span class="keys" title="llaves ${p.keys}/${kc}">${keysHtml}</span>
         </div>
         <div class="pcard-slots" title="objetos ${normal.length}/${os}${soul.length ? ` · ${soul.length} vinculados` : ''}">${slotsHtml}</div>
-        ${p.statuses.length ? `<div class="pcard-status">${esc(p.statuses.join(' · '))}</div>` : ''}`;
+        ${p.statuses.length ? `<div class="pcard-status">${p.statuses.map((st) => _ruleChip(HALI.rules.refForStatus(st), String(st), 'Regla del estado ' + st)).join(' ')}</div>` : ''}`;
+      // El rol también es una regla consultable.
+      const roleBtn = el.querySelector('.pcard-role');
+      if (roleBtn && p.role) {
+        const ref = HALI.rules.refForRole(p.role);
+        roleBtn.innerHTML = _ruleChip(ref, HALI.cards.ROLE_ES[p.role] || p.role, 'Regla del rol ' + p.role);
+      }
       cards.appendChild(el);
     }
 
@@ -760,6 +834,7 @@ HALI.app = (() => {
     document.getElementById('hud-keys').textContent =
       `Llaves ${keysTotal}/${(S.session && S.session.keysToWin) || 4}` +
       (frame.kd ? ` · ${frame.kd} destruidas` : '');
+    _rulesOnFrame(frame);
   }
 
   // ── Crónica (log de partida) ────────────────────────────────────────────
@@ -885,12 +960,23 @@ HALI.app = (() => {
     const C = HALI.cards;
     const panel = document.getElementById('card-panel');
     const kind = C.kind(ev.card);
-    const entity = C.lookup(ev.card);
     panel.className = 'card-' + kind; // limpia .hidden y colorea por tipo
     document.getElementById('card-icon').textContent = C.icon(ev.card);
     document.getElementById('card-name').textContent = C.pretty(ev.card);
     document.getElementById('card-kind').textContent = KIND_ES[kind] || kind;
-    document.getElementById('card-desc').innerHTML = entity && entity.desc ? entity.desc : '';
+    // La descripción heredada de hali-cards.js está desactualizada: no se
+    // muestra como si fuera la regla correcta. Se delega en el catálogo del
+    // servidor y, mientras carga, se dice que se está cargando.
+    // Sin entidad legacy NO se omite el render: si se hiciera, el panel
+    // conservaría el texto de la carta anterior (obsoleto y sin cotejar).
+    // Seguro: cardDescHtml() escapa con esc() todo valor interpolado.
+    document.getElementById('card-desc').innerHTML = _rules.cardDescHtml(ev.card);
+    const link = document.getElementById('btn-rules-card-2');
+    if (link) {
+      link.classList.remove('hidden');
+      link.onclick = () => _rules.openRef(HALI.rules.refForCardId(ev.card));
+    }
+    S.revealedCard = ev.card || null;
     document.getElementById('card-where').textContent =
       ev.t === 'PEEK'
         ? `atisbada en ${String(ev.room).replace('_', '·')}`
@@ -1067,7 +1153,16 @@ HALI.app = (() => {
     cv.addEventListener('click', (e) => {
       if (moved > 6) return;
       const rid = pickRoom(e.clientX, e.clientY, S.w, S.h);
-      if (!rid || !S.live) return;
+      if (!rid) return;
+      // Shift+clic consulta la regla de la sala y JAMÁS mueve: el clic normal
+      // conserva su comportamiento intacto.
+      if (e.shiftKey) {
+        if (_rules) {
+          _rules.openRoom(rid, (S.live && S.live.lastFrame) || S.session && S.session.frames[S.frameIdx]);
+        }
+        return;
+      }
+      if (!S.live) return;
       const mv = S.legal.find((a) => a.type === 'MOVE' && a.data && a.data.to === rid);
       if (mv) _doAct(mv);
     });
@@ -1084,6 +1179,45 @@ HALI.app = (() => {
       if (e.key === 'ArrowRight') seek(S.frameIdx + 1);
       if (e.key === 'ArrowLeft') seek(S.frameIdx - 1);
     });
+  }
+
+  // ── Consulta de reglas ──────────────────────────────────────────────────
+  // MínimoCable: este panel sólo LEE. No envía acciones, no muta la partida y
+  // no decide disponibilidad: la única fuente es GET /legal del actor.
+  // Seguridad: todo lo interpolado pasa por HALI.rules.esc(); el texto de
+  // regla llega del catálogo y se escapa también dentro de hali-rules.js.
+  const _rules = HALI.rulesUi({
+    getBase: () => (S.live && S.live.base) || _serverBase(),
+    onOpen: () => _rules.store.ensure(_serverBase()),
+  });
+
+  function _rulesOnLegal(actions, pid) {
+    if (_rules) _rules.onLegal(Array.isArray(actions) ? actions : null, pid || null);
+  }
+
+  /** El HUD se redibuja en cada frame: el panel recibe el contexto nuevo,
+   *  pero ni se cierra ni cambia la regla seleccionada. */
+  function _rulesOnFrame(view) {
+    if (!_rules) return;
+    const mine = S.live && S.live.myTurnActor(view);
+    // /legal pertenece a S.legalActor. En hotseat (P1→P2) el frame nuevo se
+    // aplica antes de que /syncTurn limpie S.legal, así que sin este filtro el
+    // panel pinta los hechos de P2 junto a las acciones legales de P1.
+    if (S.legalActor && S.legalActor !== mine) _rules.onLegal(null, null);
+    _rules.onFrame(view, {
+      base: _serverBase(),
+      mode: S.live ? 'live' : 'replay',
+      contextPid: mine || view.actor || null,
+      // /legal de otro asiento es peor que no tener: degrada a 'unknown'.
+      legal: mine && S.legalActor === mine ? S.legal : null,
+    });
+  }
+
+  /** Etiqueta de regla: un botón nativo, no una pista de UI. */
+  function _ruleChip(ref, label, title, extraClass) {
+    return `<button type="button" class="rule-chip ${extraClass || ''}" data-rule-ref="${HALI.rules.esc(ref)}"`
+      + ` aria-label="${HALI.rules.esc('Consultar la regla de ' + label)}" title="${HALI.rules.esc(title || ('Regla: ' + label))}">`
+      + `${HALI.rules.esc(label)}</button>`;
   }
 
   // ── UI DOM ──────────────────────────────────────────────────────────────
@@ -1128,8 +1262,19 @@ HALI.app = (() => {
 
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
     on('btn-create', createGame);
+    on('btn-rules-room', () => {
+      const frame = (S.live && S.live.lastFrame) || (S.session && S.session.frames[S.frameIdx]);
+      if (_rules && frame) {
+        const rid = frame.actor && frame.P[frame.actor] ? frame.P[frame.actor].room : null;
+        _rules.openRoom(rid, frame);
+      }
+    });
+    on('btn-rules-card', () => {
+      if (_rules && S.revealedCard) _rules.openRef(HALI.rules.refForCardId(S.revealedCard));
+    });
     on('btn-watch-bots', watchBotsGame);
     // [STEP] control espectador paso a paso
+    on('btn-export-analysis', exportAnalysisNote);
     on('btn-advance-back', () => spectatorAdvance('back'));
     on('btn-advance-step', () => spectatorAdvance('step'));
     on('btn-advance-resume', () => spectatorAdvance('resume'));
@@ -1181,7 +1326,9 @@ HALI.app = (() => {
     });
   }
 
-  return { init, loadReplayObject, loadReplayText, connectLive, createGame, watchBotsGame, seek, refreshGamesList, state: S };
+  // `rules` se expone junto a `state` para poder inspeccionar/verificar el panel
+  // desde la consola y desde las pruebas E2E. Sólo lectura de la UI.
+  return { init, loadReplayObject, loadReplayText, connectLive, createGame, watchBotsGame, seek, refreshGamesList, state: S, rules: _rules };
 })();
 
 document.addEventListener('DOMContentLoaded', HALI.app.init);
