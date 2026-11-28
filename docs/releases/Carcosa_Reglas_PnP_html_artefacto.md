@@ -279,3 +279,22 @@ Relevado de `engine/state.py:DeckState` (`top` puntero + `put_bottom`) y de los 
 ---
 
 *Último relevamiento: 2026-08-02 · Repo: ~/.hermes/workspace/ACTIVE/CARCOSA · Motor: engine/ + sim/game_server.py*
+
+---
+
+## 13. Créditos y licencia
+
+**CARCOSA** es un juego de mesa original de **Cristóbal Muñoz y Juan Páez**.
+Este documento describe la implementación digital y fue escrito por ambos.
+
+**Ambientación.** CARCOSA usa el mito de Carcosa, tomado del relato «An
+Inhabitant of Carcosa» (1886) de Ambrose Bierce y de los cuentos de Robert W.
+Chambers en *The King in Yellow* (1895). Los cuatro «Cuentos de Amarillo» de
+este juego (El Reparador de Reputaciones, La Máscara, En la Corte del Dragón y
+El Signo de Amarillo) corresponden a los cuatro cuentos de Chambers. Ambas
+obras están en **dominio público**: su uso no requiere autorización, y esta
+atribución es voluntaria.
+
+**Otros créditos.** Arte procedural (Canvas 2D), sin recursos de terceros.
+
+**Licencia:** CC BY-NC-SA 4.0 (Creative Commons).

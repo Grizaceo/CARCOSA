@@ -29,6 +29,15 @@ En el panel **Partida**: elige quién ocupa cada asiento (yo / bot / amigo),
 opcionalmente una seed, y *Crear y jugar*. Para que un amigo entre desde otro
 navegador: compártele el `game_id`, él pulsa *Conectar* y *Reclamar* su asiento.
 
+El host que crea la partida reclama todos los asientos humanos, así que al
+amigo le saldrá un aviso de que el asiento «ya está reclamado»: es lo normal,
+basta aceptar y el asiento pasa a su navegador (el host deja de controlarlo).
+
+**F5 / pestaña cerrada**: la última partida viva se recuerda en el navegador y
+se retoma al volver a abrir la página (dentro de las 6 h de vida de la sesión
+en el servidor). Cuando la partida termina se deja de retomar: queda en
+*partidas guardadas*.
+
 **Guardar y re-ver**: botón *Guardar partida* (abajo a la izquierda) en
 cualquier momento; al terminar la partida se guarda sola. La sección
 *partidas guardadas* lista lo almacenado (`GET /games`) y un click abre el
@@ -37,7 +46,7 @@ replay. También puedes arrastrar cualquier `.jsonl`/`.json` sobre la ventana.
 ## Build autocontenido (un solo archivo)
 
 ```bash
-make hali-dist           # → dist/hali_standalone.html (~215 KB)
+make hali-dist           # → dist/hali_standalone.html (~415 KB)
 ```
 
 Ese HTML único funciona abierto directamente desde el disco (`file://`):
@@ -55,6 +64,22 @@ Regenerar la demo desde cero (simulador headless → replay):
 ```bash
 make hali-demo-replay
 ```
+
+## Comprobar estabilidad antes de una sesión
+
+Los dos chequeos viven en `scratch/` y necesitan un server local aparte
+(`--port 8791` para no pisar el 8765) y Playwright de Node:
+
+```bash
+python3 -m uvicorn sim.game_server:app --host 127.0.0.1 --port 8791 &
+
+node scratch/hali_smoke.cjs    http://127.0.0.1:8791   # ~1 min: carga, render, replay, bots, hotseat, F5
+node scratch/hali_stability.cjs http://127.0.0.1:8791  # ~2 min: 90 s de bots, host+amigo, replay guardado
+```
+
+Sin Playwright instalado en el proyecto, el script toma el de la caché de
+`npx`; también acepta `HALI_CHROME=/ruta/al/chrome`. Salen con código ≠ 0 si
+algo falla y listan el detalle en JSON.
 
 ## Modos y fuentes de datos
 
@@ -81,3 +106,18 @@ js/hali-main.js   orquestación, HUD, lobby, timeline, barra de acciones
 
 El frame normalizado es el único contrato entre datos y render; agregar una
 fuente nueva (p. ej. un stream de entrenamiento RL) es escribir un adaptador.
+
+## Autoría y créditos
+
+**CARCOSA** es un juego de mesa original de **Cristóbal Muñoz y Juan Páez**.
+El motor HALI (este directorio) es obra de los dos co-creadores: render
+isométrico, arte procedural y cliente, escritos desde cero en Canvas 2D sin
+dependencias, sin CDNs y sin recursos de terceros.
+
+La ambientación del juego viene del mito de Carcosa: el relato «An Inhabitant
+of Carcosa» (1886) de **Ambrose Bierce** y los cuentos de **Robert W. Chambers**
+en *The King in Yellow* (1895). Los cuatro «Cuentos de Amarillo» del juego
+corresponden a los cuatro cuentos de Chambers. Ambas obras están en **dominio
+público**: no hace falta pedir permiso, y esta atribución es voluntaria.
+
+Licencia: [CC BY-NC-SA 4.0](../../LICENSE).

@@ -698,6 +698,18 @@ html, body {
   padding-top: 6px;
 }
 
+/* Créditos de autoría y ambientación */
+#rules-credits {
+  font-size: 10px; line-height: 1.55;
+  color: rgba(230,216,180,0.38);
+  border-top: 1px solid var(--borde);
+  padding-top: 6px;
+}
+#rules-credits p { margin-bottom: 4px; }
+#rules-credits p:last-child { margin-bottom: 0; }
+#rules-credits strong { color: rgba(230,216,180,0.62); font-weight: 600; }
+#rules-credits a { color: rgba(230,216,180,0.55); text-decoration: underline dotted; }
+
 @media (max-width: 900px) {
   #btn-rules { top: 12px; right: 12px; font-size: 11px; padding: 4px 8px; }
   #btn-rules-room { bottom: 12px; right: 12px; font-size: 11px; padding: 4px 8px; }
