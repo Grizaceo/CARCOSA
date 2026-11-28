@@ -12,11 +12,14 @@
   <!-- Cartucho -->
   <div id="hud-title">
     <h1>CARCOSA</h1>
-    <div class="sub">motor HALI · representación 2.5D</div>
+    <div class="sub playtest-only">motor HALI · representación 2.5D</div>
     <div id="hud-round">—</div>
     <div id="hud-phase">—</div>
     <div id="hud-keys">—</div>
   </div>
+
+  <!-- Menú (build sin servidor): vuelve a la pantalla de inicio -->
+  <button id="btn-menu" class="standalone-only" type="button" title="Nueva partida, cómo jugar, abrir una partida guardada">☰ Menú</button>
 
   <!-- La Señal Amarilla: medidor de tensión -->
   <canvas id="hud-sign" width="72" height="72" title="Tensión de la Casa"></canvas>
@@ -33,7 +36,7 @@
     aria-label="Consultar la regla de la carta revelada">🔍 Carta</button>
 
   <!-- Panel de partida -->
-  <details id="source-panel" open>
+  <details id="source-panel" class="playtest-only" open>
     <summary>Partida</summary>
 
     <div class="sp-label">servidor</div>
@@ -127,7 +130,7 @@
   </div>
 
   <!-- Mesa de análisis: hechos observados, nunca razones inferidas -->
-  <details id="analysis-panel">
+  <details id="analysis-panel" class="playtest-only">
     <summary>🧭 Analizar este paso · guía de lectura</summary>
     <div id="analysis-body"><p>Crea una partida o carga un replay para inspeccionar el estado.</p></div>
     <label for="analysis-note">Pregunta o discrepancia con el original físico</label>
@@ -137,7 +140,7 @@
   </details>
 
   <!-- Visualizador técnico: no representa motivos de una decisión -->
-  <details id="net-viz-panel">
+  <details id="net-viz-panel" class="playtest-only">
     <summary>🔬 Visualizador de red de bots</summary>
     <div class="sp-label">arquitectura (CarcosaPolicyNet)</div>
     <div class="net-arch">
@@ -212,7 +215,8 @@
     <div id="gameover-title">—</div>
     <div id="gameover-sub">—</div>
     <div class="row-inline" style="margin-top:34px; gap:12px">
-      <button id="btn-watch-replay" class="overlay-btn hidden">ver el replay</button>
+      <button id="btn-watch-replay" class="overlay-btn hidden">ver la repetición</button>
+      <button id="btn-gameover-menu" class="overlay-btn standalone-only">nueva partida</button>
       <button id="btn-close-gameover" class="overlay-btn">contemplar el tablero</button>
     </div>
   </div>
@@ -239,9 +243,11 @@
         <div id="rules-detail"></div>
       </div>
     </div>
-    <p id="rules-note">El texto de cada regla viene del catálogo del servidor (GET /rulebook) y describe la
+    <p id="rules-note" class="playtest-only">El texto de cada regla viene del catálogo del servidor (GET /rulebook) y describe la
       implementación digital. La disponibilidad solo consta si el servidor la ofrece (GET /legal); el original
       físico está pendiente de cotejo.</p>
+    <p id="rules-note-player" class="standalone-only">Cada regla describe esta versión digital del juego. Lo que
+      puedes hacer en tu turno aparece siempre en la barra de acciones: si no está ahí, no se puede ahora.</p>
 
     <!-- Créditos: autoría del juego y de la ambientación -->
     <div id="rules-credits">
@@ -254,6 +260,69 @@
     </div>
   </aside>
 
+  <!-- Pantalla de inicio (build sin servidor: el motor corre en el navegador) -->
+  <div id="start-screen" class="standalone-only hidden" role="dialog" aria-modal="true" aria-labelledby="start-title">
+    <div id="start-box">
+      <h1 id="start-title">CARCOSA</h1>
+      <p class="start-tag">Un cooperativo de horror para 1 a 4 jugadores. Reúnan las llaves y crucen
+        juntos el Umbral antes de que la Casa les arranque la cordura.</p>
+      <p id="start-engine" aria-live="polite">Despertando el motor…</p>
+      <button id="btn-continue" type="button" class="start-btn hidden">Continuar la partida</button>
+      <div class="start-section">
+        <div class="start-label" id="start-humans-label">¿Cuántas personas juegan en esta pantalla?</div>
+        <div id="start-humans" role="radiogroup" aria-labelledby="start-humans-label">
+          <button type="button" role="radio" data-humans="1" aria-checked="true" class="on">1</button>
+          <button type="button" role="radio" data-humans="2" aria-checked="false">2</button>
+          <button type="button" role="radio" data-humans="3" aria-checked="false">3</button>
+          <button type="button" role="radio" data-humans="4" aria-checked="false">4</button>
+        </div>
+        <p class="start-hint" id="start-humans-hint">Juegas con P1. P2, P3 y P4 los mueve la IA.</p>
+        <button id="btn-start-game" type="button" class="start-btn primary" disabled>Empezar partida</button>
+      </div>
+      <div class="start-row">
+        <button id="btn-start-howto" type="button" class="start-link">Cómo jugar</button>
+        <button id="btn-start-watch" type="button" class="start-link" disabled>Ver jugar a la IA</button>
+        <label class="start-link" for="file-replay-start">Abrir una repetición</label>
+        <input type="file" id="file-replay-start" accept=".json,.jsonl" hidden>
+        <button id="btn-start-back" type="button" class="start-link hidden">Volver a la mesa</button>
+      </div>
+      <p class="start-credits">Un juego de Cristóbal Muñoz y Juan Páez · ambientación de R. W. Chambers y
+        A. Bierce (dominio público) · CC BY-NC-SA 4.0</p>
+    </div>
+  </div>
+
+  <!-- Cómo jugar -->
+  <div id="howto-panel" class="hidden" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+    <div id="howto-box">
+      <header><h2 id="howto-title">Cómo jugar</h2>
+        <button id="howto-close" type="button" aria-label="Cerrar">✕</button></header>
+      <h3>El objetivo</h3>
+      <p>Cuatro Pobres Almas recorren una casa de tres pisos. Ganan cuando <b>todas</b> están a la vez en el
+        <b>Umbral de Amarillo</b> (el pasillo del piso 2) y entre todas llevan <b>4 llaves</b>.</p>
+      <h3>Tu turno</h3>
+      <p>Tienes <b>2 acciones</b>. Las salas a las que puedes moverte se iluminan: haz clic en una para ir.
+        Lo demás que puedes hacer aparece abajo, en la barra de acciones: registrar la habitación (robar una
+        carta), meditar para recuperar cordura, usar objetos o habitaciones especiales. Si algo no está en la
+        barra, ahora no se puede.</p>
+      <h3>Los eventos</h3>
+      <p>Al registrar puedes encontrar llaves, objetos, estados, monstruos o eventos. Un evento se resuelve con
+        <b>1d6 + tu cordura actual</b>: cuanto más cuerdo estés, mejor sale.</p>
+      <h3>El Rey y la Casa</h3>
+      <p>Al cerrar cada ronda la Casa le quita <b>1 de cordura</b> a cada jugador y actúa el Rey de Amarillo:
+        cambia de piso y, desde la segunda ronda, hiere a quien esté en el suyo.</p>
+      <h3>Cómo se pierde</h3>
+      <p>Si <b>todos</b> caen a −5 de cordura, o si se destruyen tantas llaves que quedan 3 o menos en juego.</p>
+      <h3>Controles</h3>
+      <p>Arrastra para mover la cámara y usa la rueda para acercar. Las teclas 0–3 (o los botones F1–F3)
+        muestran un piso. <b>Mayús + clic</b> en una sala consulta su regla, y <b>📖 Consultar reglas</b>
+        abre el catálogo completo.</p>
+      <h3>Jugar con más personas</h3>
+      <p>Elige 2, 3 o 4 personas al empezar y pásense el turno en esta misma pantalla. Los asientos que
+        sobren los mueve la IA. La partida se guarda sola en este navegador: si cierras la pestaña, la
+        retomas con «Continuar la partida».</p>
+    </div>
+  </div>
+
   <!-- hali-rules.js va DESPUÉS de hali-core.js: éste publica el objeto `HALI`
        y las variables `const` de un script clásico sombran la propiedad global. -->
   <script src="js/hali-core.js"></script>
@@ -262,6 +331,7 @@
   <script src="js/hali-cards.js"></script>
   <script src="js/hali-events.js"></script>
   <script src="js/hali-data.js"></script>
+  <script src="js/hali-local.js"></script>
   <script src="js/hali-analysis.js"></script>
   <script src="js/hali-main.js"></script>
 </body>

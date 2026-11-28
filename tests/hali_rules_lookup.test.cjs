@@ -470,11 +470,11 @@ test('contextHtml con disponibilidad desconocida lo dice explícitamente', () =>
   assert.match(html, /GET \/legal|\/legal/i);
 });
 
-test('contextHtml avisa en replay que el catálogo no certifica la versión grabada', () => {
+test('contextHtml avisa en replay que la versión grabada puede diferir del catálogo', () => {
   const ctx = rules.contextFromFrame(frameFixture(), 'P1');
   const html = rules.contextHtml(ctx, { state: 'unknown', actions: [] }, 'replay');
-  assert.match(html, /Replay/);
-  assert.match(html, /no certifica/i);
+  assert.match(html, /Repetición/);
+  assert.match(html, /otra versión puede diferir/i);
 });
 
 test('statusHtml da mensajes distintos para red caída, schema y entidad desconocida', () => {

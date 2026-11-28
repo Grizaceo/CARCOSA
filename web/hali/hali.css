@@ -18,6 +18,8 @@
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
+/* Barras de scroll discretas también en Firefox (antes salían blancas). */
+* { scrollbar-color: rgba(230,216,180,0.22) transparent; }
 
 html, body {
   height: 100%;
@@ -73,7 +75,7 @@ html, body {
   position: fixed; top: 58px; right: 18px; /* deja libre el botón de consulta */
   display: flex; flex-direction: column; gap: 8px;
   width: 208px;
-  max-height: calc(100vh - 180px);
+  max-height: calc(100vh - 225px); /* no pisa la ayuda de teclado */
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -442,7 +444,7 @@ html, body {
   position: fixed; left: 50%; bottom: 64px;
   transform: translateX(-50%);
   display: flex; flex-wrap: wrap; gap: 6px;
-  max-width: 74vw; justify-content: center;
+  max-width: min(74vw, calc(100vw - 500px)); justify-content: center;
   background: var(--panel);
   border: 1px solid var(--borde);
   padding: 8px 12px; border-radius: 2px;
@@ -485,7 +487,7 @@ html, body {
 
 /* ── Ayuda de teclado ── */
 #kbd-help {
-  position: fixed; right: 18px; bottom: 52px;
+  position: fixed; right: 18px; bottom: 122px;
   font-family: var(--mono); font-size: 9.5px;
   color: rgba(230,216,180,0.35);
   text-align: right; line-height: 1.7;
@@ -530,8 +532,8 @@ html, body {
   right: 22px;
   color: rgba(230,216,180,0.75);
 }
-#btn-rules-room { bottom: 18px; }
-#btn-rules-card { bottom: 54px; }
+#btn-rules-room { bottom: 52px; }
+#btn-rules-card { bottom: 86px; }
 #btn-rules-card-2 {
   margin: 6px 0 4px;
   font-family: var(--body);
@@ -712,8 +714,8 @@ html, body {
 
 @media (max-width: 900px) {
   #btn-rules { top: 12px; right: 12px; font-size: 11px; padding: 4px 8px; }
-  #btn-rules-room { bottom: 12px; right: 12px; font-size: 11px; padding: 4px 8px; }
-  #btn-rules-card { bottom: 44px; right: 12px; font-size: 11px; padding: 4px 8px; }
+  #btn-rules-room { bottom: 50px; right: 18px; font-size: 11px; padding: 4px 8px; }
+  #btn-rules-card { bottom: 80px; right: 18px; font-size: 11px; padding: 4px 8px; }
   /* A pantalla estrecha el panel ocupa todo el ancho y apila sus columnas:
      sin desbordamiento horizontal y con scroll interno. */
   #rules-panel {
@@ -830,3 +832,109 @@ html, body {
   font-size: 11px;
   color: #c9b8e0;
 }
+
+
+/* ── Modos de build ─────────────────────────────────────────────────────────
+ * .playtest-only: herramientas del servidor de playtest (lobby con URL,
+ *   asientos remotos, mesa de análisis, visualizador de red). Se ocultan en
+ *   el build sin servidor (itch.io), donde el motor corre en el navegador.
+ * .standalone-only: menú, pantalla de inicio y textos para jugadores.
+ * ────────────────────────────────────────────────────────────────────────*/
+body.standalone .playtest-only { display: none !important; }
+body:not(.standalone) .standalone-only { display: none !important; }
+
+@media (max-height: 700px) { #kbd-help { display: none; } }
+@media (max-width: 1100px) { #timeline { width: min(260px, 26vw); } }
+
+#btn-menu {
+  position: fixed; left: 22px; top: 158px; z-index: 15;
+  font-family: var(--display); font-size: 12px; letter-spacing: 0.14em;
+  color: var(--oro); background: var(--panel);
+  border: 1px solid var(--borde); border-radius: 2px;
+  padding: 7px 14px; cursor: pointer;
+}
+#btn-menu:hover, #btn-menu:focus-visible { border-color: var(--oro); outline: none; }
+
+/* ── Pantalla de inicio ── */
+#start-screen {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(13,11,20,0.62), rgba(13,11,20,0.94));
+  animation: fadein 0.8s ease;
+}
+#start-box {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px); overflow-y: auto;
+  text-align: center; padding: 28px 30px 20px;
+  background: rgba(20, 16, 30, 0.88);
+  border: 1px solid var(--borde); border-radius: 3px;
+  backdrop-filter: blur(6px);
+}
+#start-title {
+  font-family: var(--display); font-weight: 400;
+  font-size: clamp(34px, 7vw, 58px); letter-spacing: 0.32em;
+  margin-right: -0.32em; /* compensa el tracking del último carácter */
+  color: var(--palido); text-shadow: 0 0 30px rgba(212, 160, 23, 0.45);
+}
+.start-tag { margin: 10px auto 0; max-width: 440px; font-style: italic; line-height: 1.5; opacity: 0.85; }
+#start-engine { margin-top: 14px; min-height: 18px; font-family: var(--mono); font-size: 11px; color: var(--oro-sucio); }
+#start-engine.error { color: #e0a3ad; }
+.start-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--borde); }
+.start-label { font-size: 13px; opacity: 0.85; }
+#start-humans { display: inline-flex; gap: 8px; margin-top: 10px; }
+#start-humans button {
+  width: 44px; height: 40px; cursor: pointer;
+  font-family: var(--display); font-size: 17px;
+  color: var(--hueso); background: var(--void);
+  border: 1px solid var(--borde); border-radius: 2px;
+}
+#start-humans button.on { border-color: var(--oro); color: var(--oro); box-shadow: 0 0 10px rgba(212,160,23,0.25); }
+#start-humans button:focus-visible { outline: 2px solid var(--oro); outline-offset: 2px; }
+.start-hint { margin-top: 8px; font-size: 12px; font-style: italic; color: var(--oro-sucio); min-height: 16px; }
+.start-btn {
+  display: block; margin: 14px auto 0; min-width: 240px;
+  padding: 10px 22px; cursor: pointer;
+  font-family: var(--display); font-size: 14px; letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--hueso); background: none;
+  border: 1px solid var(--oro-sucio); border-radius: 2px;
+}
+.start-btn.primary { color: var(--oro); border-color: var(--oro); }
+.start-btn:hover:not(:disabled), .start-btn:focus-visible { box-shadow: 0 0 14px rgba(212,160,23,0.35); outline: none; }
+.start-btn:disabled { opacity: 0.35; cursor: wait; }
+#btn-continue { margin-top: 16px; }
+.start-row {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px;
+  margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--borde);
+}
+.start-link {
+  background: none; border: none; cursor: pointer; padding: 2px 0;
+  font-family: var(--body); font-size: 13px; color: var(--hueso);
+  text-decoration: underline dotted rgba(230,216,180,0.4); text-underline-offset: 3px;
+}
+.start-link:hover:not(:disabled), .start-link:focus-visible { color: var(--oro); outline: none; }
+.start-link:disabled { opacity: 0.35; cursor: wait; }
+.start-credits { margin-top: 16px; font-size: 10.5px; line-height: 1.5; opacity: 0.5; }
+
+/* ── Cómo jugar ── */
+#howto-panel {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(13,11,20,0.72);
+}
+#howto-box {
+  width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
+  padding: 18px 24px 22px; line-height: 1.55; font-size: 14px;
+  background: rgba(20, 16, 30, 0.96);
+  border: 1px solid var(--borde); border-radius: 3px;
+}
+#howto-box header { display: flex; justify-content: space-between; align-items: center; }
+#howto-box h2 { font-family: var(--display); font-weight: 400; letter-spacing: 0.18em; color: var(--oro); font-size: 20px; }
+#howto-box h3 { margin: 14px 0 3px; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--oro-sucio); font-weight: 400; }
+#howto-box b { color: var(--palido); }
+#howto-close {
+  background: none; border: 1px solid var(--borde); color: var(--hueso);
+  width: 30px; height: 28px; cursor: pointer; border-radius: 2px;
+}
+#howto-close:hover, #howto-close:focus-visible { border-color: var(--oro); outline: none; }
+
+#rules-note-player { margin-top: 8px; font-size: 11px; line-height: 1.45; opacity: 0.6; }

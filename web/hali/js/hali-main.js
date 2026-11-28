@@ -12,6 +12,11 @@ HALI.app = (() => {
   const art = HALI.art;
   const data = HALI.data;
 
+  // Build sin servidor (itch.io): el engine de Python corre en el navegador
+  // (hali-local.js + engine-worker.js). Mismo contrato que el servidor.
+  const STANDALONE = !!window.HALI_STANDALONE && !!HALI.local;
+  const Client = () => (STANDALONE ? HALI.local.LocalClient : data.LiveClient);
+
   // ── Estado de la aplicación ─────────────────────────────────────────────
   const S = {
     canvas: null, ctx: null, w: 0, h: 0, dpr: 1,
@@ -54,6 +59,7 @@ HALI.app = (() => {
   function _serverBase() {
     const el = document.getElementById('live-url');
     let v = (el && el.value.trim()) || '';
+    if (STANDALONE) return HALI.local.LOCAL_BASE;
     if (!v) v = (location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8765');
     try { localStorage.setItem('hali_server', v); } catch (e) {}
     return v;
@@ -96,6 +102,8 @@ HALI.app = (() => {
     _bindUI();
     loop.add(render);
     loop.start();
+
+    if (STANDALONE) { _initStandalone(); return; }
 
     const urlInput = document.getElementById('live-url');
     if (urlInput && !urlInput.value) {
@@ -142,6 +150,7 @@ HALI.app = (() => {
   // ── Carga de replays ────────────────────────────────────────────────────
   function loadReplayObject(json) {
     const session = data.loadReplay(json);
+    S.demo = false;  // la partida de demostración lo vuelve a marcar al cargarse
     if (S.live) { S.live.close(); S.live = null; }
     S.session = session;
     S.stairs = session.stairs || {};
@@ -159,7 +168,8 @@ HALI.app = (() => {
     _log(`Crónica de la partida — seed ${session.meta.seed}, ${session.frames.length} pasos`, 'lg-special');
     _applyFrame(session.frames[0], true);
     _updateTimeline();
-    _setStatus(`Replay: ${session.meta.policy || 'humano'} · seed ${session.meta.seed} · ${session.frames.length} pasos · ${data.describeOutcome(session.meta.outcome) || 'parcial'}`);
+    // Sin el resultado: la línea de estado no debe adelantar el final.
+    _setStatus(`Repetición · semilla ${session.meta.seed} · ${session.frames.length} pasos · espacio o ▶ para reproducir`);
     document.getElementById('timeline-bar').classList.remove('hidden');
     document.getElementById('live-tools').classList.add('hidden');
     document.getElementById('overlay-gameover').classList.add('hidden');
@@ -198,9 +208,10 @@ HALI.app = (() => {
     S.outcomeShown = false;
 
     S.lastRich = null; S.lastLogLen = 0;
-    S.live = new data.LiveClient(baseUrl, gameId, {
+    S.live = new (Client())(baseUrl, gameId, {
       clientId: _cid(),
-      onError: (e) => _setStatus('Error de conexión live: ' + e.message),
+      onAfter: STANDALONE ? _onLocalAfter : null,
+      onError: (e) => _setStatus((STANDALONE ? 'Error del motor: ' : 'Error de conexión live: ') + e.message),
       onFrame: (frame, rawState) => {
         S.rawState = rawState;
         if (S.live && S.live.stairs) S.stairs = S.live.stairs;
@@ -214,12 +225,17 @@ HALI.app = (() => {
       _clearLog();
       await S.live.fetchState();
       S.live.connect();
-      _rememberLive(baseUrl, gameId);
+      if (!STANDALONE) _rememberLive(baseUrl, gameId);
       document.getElementById('live-tools').classList.remove('hidden');
       document.getElementById('overlay-gameover').classList.add('hidden');
       const seats = S.live.mySeats();
-      _setStatus(`Live: ${gameId} · tus asientos: ${seats.length ? seats.join(', ') : 'observador'}`);
-      _log(`Conectado a la partida ${gameId}${seats.length ? ` como ${seats.join(', ')}` : ' (observador)'}`, 'lg-special');
+      if (STANDALONE) {
+        _setStatus(seats.length ? `Juegas con ${seats.join(', ')}` : 'Mirando a la IA');
+        _log(seats.length ? `La Casa los espera — juegan ${seats.join(', ')}` : 'La Casa los espera — juega la IA', 'lg-special');
+      } else {
+        _setStatus(`Live: ${gameId} · tus asientos: ${seats.length ? seats.join(', ') : 'observador'}`);
+        _log(`Conectado a la partida ${gameId}${seats.length ? ` como ${seats.join(', ')}` : ' (observador)'}`, 'lg-special');
+      }
       const legalReady = await _syncTurn(S.live.lastFrame);
       // [STEP] Si el server dice que la partida es 100% bots, mostrar la
       // botonera de espectador (estado de pausa real viene en el frame).
@@ -229,10 +245,10 @@ HALI.app = (() => {
       }
       return legalReady !== false;
     } catch (e) {
-      _setStatus('No se pudo conectar: ' + e.message);
+      _setStatus((STANDALONE ? 'No se pudo abrir la partida: ' : 'No se pudo conectar: ') + e.message);
       if (S.live) S.live.close();
       S.live = null;
-      _forgetLive();
+      if (!STANDALONE) _forgetLive();
       document.getElementById('live-tools').classList.add('hidden');
       return false;
     }
@@ -290,9 +306,9 @@ HALI.app = (() => {
     }
     try {
       _setStatus('Creando partida…');
-      const res = await data.LiveClient.startGame(base, {
+      const res = await Client().startGame(base, {
         seed, players_config,
-        bot_policy: document.getElementById('new-bot-policy').value,
+        bot_policy: STANDALONE ? 'GOAL' : document.getElementById('new-bot-policy').value,
         draw_mode: document.getElementById('new-drawmode').value,
         client_id: _cid(),
       });
@@ -311,9 +327,9 @@ HALI.app = (() => {
     const players_config = ['P1', 'P2', 'P3', 'P4'].map((pid) => ({ pid, control: 'bot' }));
     try {
       _setStatus('Creando partida 100% bots (espectador)…');
-      const res = await data.LiveClient.startGame(base, {
+      const res = await Client().startGame(base, {
         seed, players_config,
-        bot_policy: document.getElementById('new-bot-policy').value,
+        bot_policy: STANDALONE ? 'GOAL' : document.getElementById('new-bot-policy').value,
         draw_mode: document.getElementById('new-drawmode').value,
         client_id: _cid(),
         spectator_mode: 'step',   // [STEP] nace pausada: avanza tú paso a paso
@@ -322,6 +338,11 @@ HALI.app = (() => {
       S.spectator = true;
       if (!await connectLive(base, res.game_id)) return;
       _updateSpectatorControls(true);
+      if (STANDALONE) {
+        await spectatorAdvance('resume');
+        _setStatus('La IA juega sola · ⏸ Pausa para detenerla · ⏭ Paso para avanzar de a uno');
+        return;
+      }
       _setStatus(`Espectador ${res.game_id} · seed ${seed} · ⏭ Paso a paso (pulsa ⏭ Paso para avanzar un turno)`);
     } catch (e) {
       _setStatus('No se pudo crear: ' + e.message + ' — ¿está corriendo el server? (uvicorn sim.game_server:app)');
@@ -354,8 +375,10 @@ HALI.app = (() => {
   async function spectatorAdvance(action) {
     if (!S.live) return;
     try {
-      const res = await S.live.advance(action);
-      await S.live.fetchState();
+      const live = S.live;
+      const res = await live.advance(action);
+      if (S.live !== live) return;  // se cambió de partida mientras tanto
+      await live.fetchState();
       _updateSpectatorControls(true);
       if (res.done) {
         _setStatus(`Partida terminada · ${res.outcome || ''}`);
@@ -396,6 +419,7 @@ HALI.app = (() => {
 
   async function saveCurrentGame() {
     if (!S.live) return;
+    if (STANDALONE) { _downloadLocalReplay(); return; }
     try {
       const res = await S.live.save();
       _setStatus(`Guardada: ${res.saved_to} (${res.steps} pasos)`);
@@ -416,6 +440,7 @@ HALI.app = (() => {
   }
 
   async function refreshGamesList() {
+    if (STANDALONE) return;
     const ul = document.getElementById('games-list');
     try {
       const games = await data.LiveClient.listGames(_serverBase());
@@ -504,13 +529,15 @@ HALI.app = (() => {
     const esc = data._esc || ((s) => String(s == null ? '': s));
     const rl = data.ROOM_LABEL || ((rid) => esc(String(rid || '').replace('_', '·')));
     const actor = esc(entry.actor || 'Sistema');
+    // Nombre legible de la carta ("MONSTER:DUENDE" → "Duende"), como en replay.
+    const card = (id) => esc(HALI.cards && HALI.cards.pretty ? HALI.cards.pretty(id) : id);
     switch (entry.event) {
       case 'CARD_REVEALED':
-        return `🎴 ${actor} revela ${esc(entry.card)} en ${rl(entry.room)}`;
+        return `🎴 ${actor} revela ${card(entry.card)} en ${rl(entry.room)}`;
       case 'ROOM_PEEK':
-        return `👁 ${actor} espía ${entry.rooms.map(rl).join(' y ')} → ${entry.cards.map(esc).join(', ')}`;
+        return `👁 ${actor} espía ${entry.rooms.map(rl).join(' y ')} → ${entry.cards.map(card).join(', ')}`;
       case 'PEEK_RESULT':
-        return `👁 Atisbo: ${esc(entry.card)} en ${rl(entry.room)}`;
+        return `👁 Atisbo: ${card(entry.card)} en ${rl(entry.room)}`;
       case 'ESCAPE_ATTEMPT':
         return `🕸 ${actor} forcejea (d6=${entry.d6}, cordura=${entry.sanity}) → ${entry.total >= 3 ? 'LIBRE' : 'ATRAPADO'}`;
       case 'HEALER_HEAL':
@@ -863,7 +890,7 @@ HALI.app = (() => {
           <span class="keys" title="llaves ${p.keys}/${kc}">${keysHtml}</span>
         </div>
         <div class="pcard-slots" title="objetos ${normal.length}/${os}${soul.length ? ` · ${soul.length} vinculados` : ''}">${slotsHtml}</div>
-        ${p.statuses.length ? `<div class="pcard-status">${p.statuses.map((st) => _ruleChip(HALI.rules.refForStatus(st), String(st), 'Regla del estado ' + st)).join(' ')}</div>` : ''}`;
+        ${p.statuses.length ? `<div class="pcard-status">${p.statuses.map((st) => _ruleChip(HALI.rules.refForStatus(st), HALI.cards.pretty('STATE:' + st), 'Regla del estado ' + HALI.cards.pretty('STATE:' + st))).join(' ')}</div>` : ''}`;
       // El rol también es una regla consultable.
       const roleBtn = el.querySelector('.pcard-role');
       if (roleBtn && p.role) {
@@ -1029,7 +1056,8 @@ HALI.app = (() => {
   function _showOutcome(outcome) {
     S.outcomeShown = true;
     // Partida terminada: no la retomamos al recargar (queda en «partidas guardadas»).
-    if (S.live) _forgetLive();
+    if (S.live && !STANDALONE) _forgetLive();
+    if (S.live && STANDALONE) HALI.local.saved.clearIfOwned(S.live.gameId);
     const el = document.getElementById('overlay-gameover');
     document.getElementById('gameover-title').textContent = data.describeOutcome(outcome);
     document.getElementById('gameover-sub').textContent = outcome === 'WIN'
@@ -1092,6 +1120,22 @@ HALI.app = (() => {
       context: _reportContext(),
     };
     const btn = document.getElementById('btn-report-send');
+    if (STANDALONE) {
+      // Sin servidor no hay a dónde enviarlo: se copia para pegarlo en los
+      // comentarios de la página del juego.
+      const text = `CARCOSA · reporte (${payload.category})\n${desc}\n\n` +
+        `Contexto: ${JSON.stringify(payload.context)}`;
+      const copied = await _copyText(text);
+      if (copied) {
+        statusEl.textContent = 'Copiado. Pégalo en los comentarios de la página del juego. ¡Gracias!';
+      } else {
+        const ta = document.getElementById('report-desc');
+        ta.value = text;
+        ta.focus(); ta.select();
+        statusEl.textContent = 'Copia este texto (Ctrl+C) y pégalo en los comentarios de la página del juego. ¡Gracias!';
+      }
+      return;
+    }
     btn.disabled = true;
     statusEl.textContent = 'Enviando…';
     try {
@@ -1165,18 +1209,32 @@ HALI.app = (() => {
 
   function _actionLabel(a) {
     const d = a.data || {};
-    const extra = d.object_id || d.item_name || d.target_player || d.room_id ||
-      (d.room_a ? `${d.room_a}+${d.room_b}` : '') ||
-      (d.mode ? (d.mode === 'SANITY_MAX' ? 'cordura máx −1' : `slot de objetos −1${d.discard_object_id ? ' (soltar ' + d.discard_object_id + ')' : ''}`) : '');
+    // Nombres legibles: objetos por catálogo, salas como "F1·R2".
+    const obj = (id) => (HALI.cards && HALI.cards.pretty ? HALI.cards.pretty('OBJECT:' + id) : id);
+    const room = (rid) => String(rid).replace('_', '·');
+    const extra = (d.object_id && obj(d.object_id)) || (d.item_name && obj(d.item_name)) ||
+      d.target_player || (d.room_id && room(d.room_id)) ||
+      (d.room_a ? `${room(d.room_a)} + ${room(d.room_b)}` : '') ||
+      (d.mode ? (d.mode === 'SANITY_MAX' ? 'cordura máx −1' : `slot de objetos −1${d.discard_object_id ? ' (soltar ' + obj(d.discard_object_id) + ')' : ''}`) : '');
     const NAMES = {
       SEARCH: 'registrar', MEDITATE: 'meditar', END_TURN: 'terminar turno',
       SACRIFICE: 'sacrificar', ACCEPT_SACRIFICE: 'aceptar el colapso',
       ESCAPE_TRAPPED: 'liberarse', DISCARD_SANIDAD: 'descartar sanidad',
-      SKIP_PEEK: 'no mirar',
+      SKIP_PEEK: 'no mirar', PEEK_ROOM_DECK: 'espiar mazos',
+      USE_OBJECT: 'usar', USE_BLUNT: 'golpear con el contundente',
+      USE_PORTABLE_STAIRS: 'escalera portátil', USE_HEALER_HEAL: 'sanar a los demás',
+      USE_ATTACH_TALE: 'unir el cuento al libro', USE_READ_YELLOW_SIGN: 'leer el Signo Amarillo',
+      USE_MOTEMEY_SELL: 'vender en Motemey', USE_MOTEMEY_BUY: 'comprar en Motemey',
+      USE_MOTEMEY_BUY_START: 'comprar en Motemey', USE_MOTEMEY_BUY_CHOOSE: 'elegir carta',
+      USE_YELLOW_DOORS: 'Puertas de Amarillo', USE_TABERNA_ROOMS: 'Taberna: mirar salas',
+      USE_ARMORY_DROP: 'Armería: guardar', USE_ARMORY_TAKE: 'Armería: sacar',
+      USE_SALON_BELLEZA: 'Salón de Belleza', USE_CAPILLA: 'Capilla',
+      USE_CAMARA_LETAL_RITUAL: 'Cámara Letal: ritual',
     };
     const base = NAMES[a.type] || a.type.replace(/^USE_/, '').replace(/_/g, ' ').toLowerCase();
     return base + (extra ? ` · ${extra}` : '');
   }
+
 
   // ── Input ───────────────────────────────────────────────────────────────
   function _bindInput() {
@@ -1285,6 +1343,230 @@ HALI.app = (() => {
     document.getElementById('timeline-label').textContent = `paso ${f.s} · ronda ${f.r}`;
   }
 
+  // ── Build sin servidor: pantalla de inicio, guardado y repetición ───────
+  const LOCAL_SEATS = ['P1', 'P2', 'P3', 'P4'];
+  let _startHumans = 1;
+
+  function _initStandalone() {
+    document.body.classList.add('standalone');
+    const eng = HALI.local.engine;
+    eng.onChange(_renderEngineStatus);
+    eng.start().catch(() => { /* el estado de error lo muestra _renderEngineStatus */ });
+
+    const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+    on('btn-menu', _openStartScreen);
+    on('btn-start-game', () => startLocalGame(_startHumans));
+    on('btn-continue', continueLocalGame);
+    on('btn-start-watch', () => { _closeStartScreen(); watchBotsGame(); });
+    on('btn-start-back', _closeStartScreen);
+    on('btn-start-howto', _openHowto);
+    on('howto-close', _closeHowto);
+    document.getElementById('howto-panel').addEventListener('click', (e) => {
+      if (e.target.id === 'howto-panel') _closeHowto();
+    });
+    for (const b of document.querySelectorAll('#start-humans [data-humans]')) {
+      b.onclick = () => _setStartHumans(+b.dataset.humans);
+    }
+    const file = document.getElementById('file-replay-start');
+    file.onchange = (e) => {
+      if (!e.target.files[0]) return;
+      _closeStartScreen();
+      loadReplayFile(e.target.files[0]);
+      e.target.value = '';
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (!document.getElementById('howto-panel').classList.contains('hidden')) _closeHowto();
+      else if (!document.getElementById('start-screen').classList.contains('hidden') && _hasTable()) _closeStartScreen();
+    });
+
+    // Reporte: sin servidor se copia para pegarlo en la página del juego.
+    document.getElementById('btn-report-send').textContent = 'Copiar reporte';
+    const hint = document.querySelector('#report-box .report-hint');
+    if (hint) hint.textContent = 'Cuéntanos qué pasó. Se copiará junto con el estado de la partida para que lo pegues en los comentarios de la página del juego.';
+    document.getElementById('btn-save').textContent = 'Descargar partida';
+    document.getElementById('btn-save').title = 'descarga la repetición; se abre con «Abrir una repetición»';
+    document.getElementById('status-line').textContent = '';
+
+    // De fondo, la partida de demostración (la pantalla de inicio la cubre).
+    if (window.HALI_EMBEDDED_REPLAY) {
+      loadReplayObject(window.HALI_EMBEDDED_REPLAY);
+      S.demo = true;
+    } else {
+      fetch('replays/goal_s4_win.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (j && !S.session && !S.live) { loadReplayObject(j); S.demo = true; } })
+        .catch(() => {});
+    }
+    _openStartScreen();
+  }
+
+  function _hasTable() { return !!(S.live || (S.session && !S.demo)); }
+
+  function _setStartHumans(n) {
+    _startHumans = n;
+    for (const b of document.querySelectorAll('#start-humans [data-humans]')) {
+      const on = +b.dataset.humans === n;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    const humans = LOCAL_SEATS.slice(0, n), bots = LOCAL_SEATS.slice(n);
+    document.getElementById('start-humans-hint').textContent =
+      n === 1 ? 'Juegas con P1. P2, P3 y P4 los mueve la IA.'
+        : n === 4 ? 'P1, P2, P3 y P4 se pasan el turno en esta pantalla.'
+        : `${humans.join(', ')} se pasan el turno en esta pantalla; ${bots.join(' y ')} ${bots.length > 1 ? 'los mueve' : 'lo mueve'} la IA.`;
+  }
+
+  function _renderEngineStatus(eng) {
+    const el = document.getElementById('start-engine');
+    const ready = eng.status === 'ready';
+    for (const id of ['btn-start-game', 'btn-start-watch', 'btn-continue']) {
+      const b = document.getElementById(id);
+      if (b) b.disabled = !ready;
+    }
+    el.classList.toggle('error', eng.status === 'error');
+    if (eng.status === 'error') {
+      el.textContent = `No se pudo iniciar el motor del juego: ${eng.error}. ` +
+        'Prueba con la versión actual de Chrome, Firefox, Edge o Safari.';
+    } else if (ready) {
+      el.textContent = '';
+    } else {
+      el.textContent = eng.stage === 'engine'
+        ? 'Preparando la Casa…'
+        : 'Despertando el motor… (la primera vez descarga unos 13 MB)';
+    }
+  }
+
+  function _openStartScreen() {
+    const sv = HALI.local.saved.read();
+    const cont = document.getElementById('btn-continue');
+    const resumable = !!(sv && sv.blob && sv.blob.game_id) &&
+      !(S.live && S.live.gameId === sv.blob.game_id && S.view && !S.view.done);
+    cont.classList.toggle('hidden', !resumable);
+    if (resumable) {
+      const m = sv.meta || {};
+      cont.textContent = `Continuar la partida${m.round ? ` · ronda ${m.round}` : ''}`;
+    }
+    document.getElementById('btn-start-back').classList.toggle('hidden', !_hasTable());
+    _setStartHumans(_startHumans);
+    _renderEngineStatus(HALI.local.engine);
+    document.getElementById('start-screen').classList.remove('hidden');
+    const first = document.querySelector(resumable ? '#btn-continue' : '#start-humans .on');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function _closeStartScreen() {
+    document.getElementById('start-screen').classList.add('hidden');
+  }
+
+  function _openHowto() { document.getElementById('howto-panel').classList.remove('hidden'); document.getElementById('howto-close').focus(); }
+  function _closeHowto() { document.getElementById('howto-panel').classList.add('hidden'); }
+
+  async function startLocalGame(nHumans) {
+    const players_config = LOCAL_SEATS.map((pid, i) => ({ pid, control: i < nHumans ? 'local' : 'bot' }));
+    try {
+      _setStatus('Preparando la Casa…');
+      const res = await Client().startGame(null, {
+        seed: Math.floor(Math.random() * 1e6),
+        players_config, bot_policy: 'GOAL', draw_mode: 'RANDOM_UNIQUE', client_id: _cid(),
+      });
+      HALI.local.saved.clear();
+      S.demo = false;
+      _closeStartScreen();
+      await connectLive(HALI.local.LOCAL_BASE, res.game_id);
+    } catch (e) {
+      _setStatus('No se pudo crear la partida: ' + e.message);
+      _openStartScreen();
+    }
+  }
+
+  async function continueLocalGame() {
+    const sv = HALI.local.saved.read();
+    if (!sv || !sv.blob) return;
+    try {
+      // Si la partida sigue viva en esta pestaña (se fue a ver a la IA o una
+      // repetición), se retoma tal cual, con todo su historial.
+      let res = null;
+      try { res = await HALI.local.engine.call('GET', `/state/${sv.blob.game_id}`); } catch (e) { res = null; }
+      if (!res) res = await HALI.local.LocalClient.importSession(sv.blob);
+      S.demo = false;
+      _closeStartScreen();
+      if (await connectLive(HALI.local.LOCAL_BASE, res.game_id)) _setStatus('Partida retomada.');
+    } catch (e) {
+      HALI.local.saved.clear();
+      _setStatus('No se pudo retomar la partida guardada: ' + e.message);
+      _openStartScreen();
+    }
+  }
+
+  /** Tras cada respuesta del motor: guarda la partida (solo si hay humanos). */
+  function _onLocalAfter(d, client) {
+    _updateSpectatorControls(S.spectator);
+    // Solo se borra el guardado de ESTA partida (terminar de ver a la IA no
+    // debe borrar la partida humana pendiente).
+    if (d.done) { HALI.local.saved.clearIfOwned(client.gameId); return; }
+    const humans = (d.state && d.state.seats && d.state.seats.humans) || [];
+    // Partidas con humanos: se guarda tras cada paso (también los de la IA),
+    // así recargar no deshace la última jugada.
+    if (!humans.length) return;
+    client.exportSession()
+      .then((blob) => HALI.local.saved.write(blob, { round: d.state.round, humans }))
+      .catch(() => { /* guardar es un extra: si falla, se sigue jugando */ });
+  }
+
+  async function _localReplayObject() {
+    const res = await S.live.save();
+    return data.distillJsonl(res.jsonl);
+  }
+
+  async function _watchLocalReplay() {
+    try {
+      _setStatus('Preparando la repetición…');
+      loadReplayObject(await _localReplayObject());
+    } catch (e) {
+      _setStatus('No se pudo preparar la repetición: ' + e.message);
+    }
+  }
+
+  async function _downloadLocalReplay() {
+    try {
+      const replay = await _localReplayObject();
+      const blob = new Blob([JSON.stringify(replay)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `carcosa-partida-${replay.meta && replay.meta.seed != null ? replay.meta.seed : 'local'}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      _setStatus('Partida descargada. Ábrela desde el menú con «Abrir una repetición».');
+    } catch (e) {
+      _setStatus('No se pudo descargar la partida: ' + e.message);
+    }
+  }
+
+  async function _copyText(text) {
+    // En el iframe de itch.io la API del portapapeles suele estar bloqueada
+    // por la Permissions Policy: preguntar antes evita un error en consola.
+    const policy = document.permissionsPolicy || document.featurePolicy;
+    const allowed = !policy || !policy.allowsFeature || policy.allowsFeature('clipboard-write');
+    if (allowed && navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (e) { /* sin permiso: plan B */ }
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
   function _bindUI() {
     document.getElementById('btn-play').onclick = _togglePlay;
     document.getElementById('timeline').oninput = (e) => { S.playing = false; _updPlayBtn(); seek(+e.target.value); };
@@ -1355,12 +1637,17 @@ HALI.app = (() => {
       if (!S.live) return;
       const gid = S.live.gameId;
       document.getElementById('overlay-gameover').classList.add('hidden');
+      if (STANDALONE) { _watchLocalReplay(); return; }
       // asegurar que quedó guardada (idempotente) y abrirla como replay
       try { await S.live.save(); } catch (e) { /* pudo autoguardarse ya */ }
       watchSavedGame(gid);
     });
     on('btn-close-gameover', () =>
       document.getElementById('overlay-gameover').classList.add('hidden'));
+    on('btn-gameover-menu', () => {
+      document.getElementById('overlay-gameover').classList.add('hidden');
+      _openStartScreen();
+    });
     on('card-panel', () => document.getElementById('card-panel').classList.add('hidden'));
     on('btn-log-toggle', () => document.getElementById('game-log').classList.toggle('collapsed'));
     on('btn-report', _openReport);

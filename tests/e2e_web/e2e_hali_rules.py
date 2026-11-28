@@ -113,7 +113,7 @@ async def run(base, evidence):
             check(await page.locator('#rules-panel').is_visible(), 'actual revealed card opens catalog detail')
             desc = await page.inner_text('#card-desc')
             check(desc.strip()!='', 'reveal panel always renders the current card description')
-            check('no se afirma ningún efecto' in desc or 'catálogo del servidor' in desc, 'reveal panel quotes the catalog, not the legacy text: '+desc[:60])
+            check('no se afirma ningún efecto' in desc or 'catálogo del servidor' in desc or 'catálogo de reglas' in desc, 'reveal panel quotes the catalog, not the legacy text: '+desc[:60])
             check('Por total:' not in desc, 'no stale description from a previous card survives')
             check(not await page.locator('#game-log-body .log-card').count(), 'crónica does not repeat uncotejado legacy effects')
             # El mazo puede no sacar un presagio (el seed 11 saca un monstruo), así
