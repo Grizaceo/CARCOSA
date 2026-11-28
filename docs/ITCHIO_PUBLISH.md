@@ -1,349 +1,289 @@
-# Publicar el isométrico de CARCOSA en itch.io
+# Publicar CARCOSA en itch.io (versión jugable)
 
-> Estado verificado el 2026-11-28 · commit `6eb14a0a` · todos los checks de este
-> documento se ejecutaron en esta máquina (ver "Cómo se verificó").
+> Estado verificado el 2026-11-28 en esta máquina. Todo lo que dice "verificado"
+> tiene el comando para repetirlo en §5.
 
----
-
-## 1. La decisión de fondo: qué se publica
-
-itch.io sirve los juegos HTML5 **desde su propio CDN**. No hay backend, no hay
-proceso Python, no hay WebSocket. Eso choca de frente con la arquitectura
-actual:
-
-- Las reglas viven **solo** en `engine/` (Python). El JS nunca decide legalidad;
-  consulta `GET /legal` y reenvía `POST /act`. Es una decisión de diseño
-  excelente, pero implica que el navegador necesita un servidor.
-- El frontend HALI es, por tanto, un **cliente delgado**: sin servidor no hay
-  partida, solo hay visualización.
-
-De ahí salen las dos opciones reales, y ambas están construidas y verificadas:
-
-| | Build | Qué es | Estado |
-|---|---|---|---|
-| **A** | `dist/itch/hali-demo.html` | Partida grabada, se reproduce y se analiza. Un archivo HTML, sin backend. | ✅ Verificado en navegador |
-| **B** | `dist/itch/carcosa-hali.zip` | Cliente completo que habla con un backend público HTTPS. | ✅ Verificado en navegador |
-
-**Recomendación: publica A ahora** (es honesto, funciona y no depende de
-infraestructura), y usa B en cuanto haya un backend desplegado.
-
-### Lo que A **no** es
-
-No es el juego completo: no se pueden crear partidas, ni jugar en vivo, ni
-sentarse a la mesa con amigos. Es un **visor de partida grabada**. La página
-de itch.io debe decirlo así, o incumples la regla de itch.io de no subir
-contenido engañoso ("Do not upload misleading content").
+> **⚠ Todavía no es el release.** El build de este documento es jugable y está
+> verificado, pero **el siguiente paso antes del release público es:**
+>
+> 1. **Multijugador en línea** (cada persona en su casa).
+> 2. **Soporte para móvil y pantalla táctil.**
+>
+> Hasta entonces, súbelo a itch.io solo como **Draft** o **Restricted** para
+> pruebas con gente de confianza. El plan para ambos está en §8.
 
 ---
 
-## 2. Qué falta para publicar (checklist)
+## 1. Qué se publica
 
-### Bloqueantes técnicos — ✅ hechos
+**El juego completo, jugable en el navegador, sin servidor.**
 
-- [x] **HTML5 autocontenido**: `dist/itch/hali-demo.html` (495 KB, un archivo).
-      itch.io lo acepta sin ZIP si es un solo HTML, o dentro de un ZIP.
-- [x] **Sin rutas absolutas**: todo es relativo. itch.io sirve desde un
-      subdirectorio; una ruta que empieza con `/` sale del proyecto y falla.
-- [x] **Mayúsculas/minúsculas exactas**: itch.io distingue mayúsculas donde tu
-      Mac no; un desajuste da `net::ERR_ABORTED 403`.
-- [x] **Sin CDN ni recursos externos**: 0 requests externos en la verificación.
-- [x] **Sin errores de consola**: 0 errores JS, 0 respuestas ≥ 400.
-- [x] **`index.html` en la raíz del ZIP** (para la build B).
-- [x] **Límites de itch.io respetados**: 12 archivos (< 1.000), 509 KB
-      extraído (< 500 MB), el más grande 165 KB (< 200 MB), rutas < 240 chars.
-- [x] **Catálogo de reglas estático**: 64 reglas embebidas, así que
-      "📖 Consultar reglas" funciona sin servidor (si no, pediría
-      `GET /rulebook` → 404).
-- [x] **Assets de página**: portada 630×500 (relación 315:250) + 4 capturas
-      1280×800 en `dist/itch/assets/`.
-- [x] **Atribución**: créditos de autoría y ambientación en la app (panel de
-      reglas), en los 4 PDF y en los READMEs. Metadatos de PDF corregidos
-      (ya no atribuyen el canon a un tercero). Detalle en §6.
+itch.io sirve los juegos HTML5 desde su CDN: no ejecuta Python. Las reglas de
+CARCOSA viven solo en `engine/` (Python), así que el build mete el engine en el
+navegador:
 
-### Pendientes — decisiones y cuentas (tú)
-
-- [ ] **Cuenta de itch.io** (gratis) y **página de proyecto**.
-      *Kind of project* → **HTML**, subir el archivo, marcar
-      **"This file will be played in the browser"**.
-- [ ] **Embed options**: *Click to launch in fullscreen* + *Click to play*.
-      El fullscreen importa: el canvas se dimensiona al viewport, y con la
-      vista embebida el tablero queda chico.
-- [ ] **Metadata**: género (*Board Game* / *Strategy*), hasta 10 tags
-      relevantes (*co-op*, *horror*, *isometric*, *card-game*, *solo*,
-      *chess-like*…). itch.io penaliza tags y clasificaciones no relacionados.
-- [ ] **Descripción honesta**:qué es, qué se puede hacer y qué no.
-- [ ] **Política de pagos**: los juegos HTML5 en itch.io **solo reciben
-      donaciones**. Para cobrar por acceso hay que subirlo como
-      *Downloadable*. Con la licencia **CC BY-NC-SA 4.0**, el repo ya es no comercial, así que
-      donación encaja; cobrar requeriría relicenciar.
-- [ ] **Divulgación de IA**: itch.io pide declarar el uso de IA generativa.
-      Aquí el arte es **pintado por código** (Canvas 2D, procedural) y los bots
-      son IA clásica (pathfinding/heurística), que itch.io **excluye**
-      explícitamente de la divulgación. La generación de código con LLM durante
-      el desarrollo no es "contenido generado". En principio no aplica, pero
-      decide tú y sé transparente si dudas.
-- [ ] **Tax Interview** (solo si querés cobrar): sin ella no hay payouts.
-      Necesita un TIN (RUT en Chile) y un método de retiro.
-
-### ✅ Derechos de IP: revisado y corregido
-
-**No hay problemas de licencia de terceros.** Se auditó el repo entero y el
-build de itch.io; el detalle está en §6.
-
-**CARCOSA es juego propio, de dos co-creadores** (Cristóbal Muñoz y Juan Páez).
-
-- `docs/RULES_LOOKUP.md:39` habla de "los creadores" y `:80` de "los dos
-  cocreadores" al marcar reglas como función principal de diseño.
-- El PDF canon (`docs/Carcosa_Canon_Actualizado_PnP_v0_4.pdf`) salía de Word en
-  el PC de la familia, así que traía **Author: `<nombre omitido>`** — la
-  dueña del PC, no una autora del juego. **Corregido** (ver §6): ahora los
-  metadatos dicen `Cristóbal Muñoz y Juan Páez`.
-
-**La ambientación es de dominio público, con atribución:**
-
-- Los cuatro "Cuentos de Amarillo" del repo (`TALE_REPAIRER`, `TALE_MASK`,
-  `TALE_DRAGON`, `TALE_SIGN` = *El Reparador de Reputaciones*, *La Máscara*,
-  *En la Corte del Dragón*, *El Signo de Amarillo*) son **los cuatro cuentos de
-  Robert W. Chambers** en *The King in Yellow* (1895).
-- El objeto `BOOK_CHAMBERS` ("El Libro de Cámaras") es el libro de Chambers;
-  el mazo `MOTEMEY` referencia el lugar de la obra.
-- Chambers (1895) y el cuento de Ambrose Bierce "An Inhabitant of Carcosa"
-  (1886) están en **dominio público** (verificado en Project Gutenberg y
-  cthulhufiles.com). El nombre "CARCOSA" viene de ahí y no es problema en sí.
-
-**Lo que hay que evitar:**
-
-- "The Yellow King" es marca registrada de **Pelgrane Press** (*The Yellow King
-  RPG*, Robin D. Laws, 2018; también "GUMSHOE Quickshock"). No lo uses en el
-  título ni en la metadata. (El README raíz ya no lo menciona.)
-- Hay expansiones de *Arkham Horror* de Fantasy Flight Games ambientadas en el
-  mundo de Chambers (*The King in Yellow*, *The Path to Carcosa*). Son obras
-  con licencia de FFG: no copies reglas, nombres propios ni arte. El repo
-  **no cita a Chambers, Pelgrane ni FFG** en ningún `.md`/`.py`, salvo el
-  `BOOK_CHAMBERS` del engine, así que el juego no parece derivar de ellas.
-- ⚠️ **Corrección**: una versión anterior de este documento afirmaba que
-  existía un juego de mesa comercial llamado *The Yellow King* (2023, Kevin
-  Wilson / Grey Fox Games) estructuralmente similar a CARCOSA. **No se pudo
-  confirmar su existencia** — no aparece en el catálogo de Kevin Wilson en
-  boardgamebliss ni en las fuentes consultadas. No lo tomes como antecedente.
-  (La ficha exacta en BoardGameGeek no se pudo leer por el bloqueo anti-bot
-  de Cloudflare.)
-- itch.io es explícito: *"If you intend to re-use the work or ideas of others,
-  always seek permission from the original creator and give proper credit,
-  otherwise do not upload it."*
-
-**Lo único que queda es una confirmación tuya:** que el diseño (3 pisos, 12
-habitaciones, 4 llaves, el Rey, el Libro de Cámaras) es de ustedes y no una
-reimplementación de un juego comercial existente. Todo lo demás ya está
-acreditado en el código, en los PDF y en la app.
-
----
-
-## 3. Cómo se verificó
-
-Todo con la build real, en navegador real (Chromium/Playwright), servido por
-HTTP como hará itch.io:
-
-| Prueba | Resultado |
+| Pieza | Qué hace |
 |---|---|
-| `pytest -q` | 536 pasan, 1 falla (`test_smoke_pipeline`: mismatch de shapes `8x24` vs `167x128` en el modelo PPO — **no** afecta al juego ni al frontend) |
-| Smoke del frontend (`scratch/hali_smoke.cjs`) | **18/18 checks pasan**: carga, render ≥30fps, replay, bots, partida humana, resize, F5, sin errores JS |
-| Build A en navegador | render OK, 0 errores de consola, 0 requests externos, replay cargando, panel de reglas con 64 reglas |
-| Build B (ZIP extraído y servido) | idéntico: 0 errores, 0 externos, `index.html` en la raíz |
-| Carga del servidor | 6 partidas concurrentes + 48 requests concurrentes → **0 errores 500, 0 tracebacks** |
-| Atribución de los 4 PDF | texto original **íntegro token a token**; lo único agregado son los bloques de créditos (13→13, 10→11 por el colofón, 7→7) |
-| Créditos en la app | el panel "Consultar reglas" muestra autoría, ambientación y licencia (ver `dist/itch/assets/shot-3-reglas.png`) |
+| Pyodide 314.0.8 (CPython 3.14.2 en WebAssembly) | ejecuta Python dentro de un Web Worker |
+| `carcosa-engine.zip` | `engine/` + los módulos de `sim/` necesarios, tal cual están en el repo |
+| `sim/browser_api.py` | atiende las mismas rutas que `sim/game_server.py` (`/start`, `/legal`, `/act`…) |
+| `sim/session_core.py` | la lógica de partida, **compartida** por el servidor y el navegador |
+| `web/hali/js/hali-local.js` | el cliente: mismo contrato que `LiveClient`, sin red |
 
-Comandos:
+La regla de oro se mantiene: el JS no implementa reglas; pide `/legal` y envía
+`/act`. Hay **una sola fuente de verdad** y un test que compara paso a paso el
+servidor con el navegador (`tests/test_browser_api.py`).
+
+**Qué puede hacer quien entra a la página:**
+
+- Jugar de 1 a 4 personas en la misma pantalla (hotseat). Los asientos libres
+  los mueve la IA (heurística GOAL).
+- Ver jugar a la IA, con pausa, paso a paso y paso atrás.
+- Cerrar la pestaña y retomar: la partida se guarda sola en el navegador
+  tras cada paso. Si se recargó la página, la repetición final cubre desde
+  que se retomó (el historial completo no cabe en el almacenamiento local).
+- Ver la repetición de su partida al terminar y descargarla.
+- Consultar las 64 reglas sin salir de la mesa, y leer "Cómo jugar".
+
+**Lo que todavía no hace (bloquea el release público, ver §8):**
+
+- **Multijugador en línea** (cada uno en su casa). Solo hay hotseat: varias
+  personas en la misma pantalla.
+- **Móvil / táctil**: no está adaptado. No marques "Mobile friendly".
+
+---
+
+## 2. Construir y verificar
 
 ```bash
-# Build A (lo que se sube hoy)
-.venv/bin/python tools/build_itch_package.py --mode replay -o dist/itch/hali-demo.html
+# 1) El paquete (descarga Pyodide una vez a ~/.cache/carcosa y verifica su sha256)
+.venv/bin/python tools/build_itch_package.py -o dist/itch/carcosa-itch.zip
 
-# Build B (ZIP de cliente)
-.venv/bin/python tools/build_itch_package.py --mode client -o dist/itch/carcosa-hali.zip
+# 2) Prueba E2E en Chromium real, con el juego en un iframe de otro origen como en itch.io
+PLAYWRIGHT_PATH=/ruta/a/node_modules/playwright \
+  node tools/itch/verify_build.cjs dist/itch/carcosa-itch.zip
 
-# Verificación en navegador (necesita un server local)
-python3 -m http.server 8802 --directory dist/itch   # o servir el HTML suelto
-node scratch/itch_verify.cjs http://127.0.0.1:8802 --shots /tmp/shots
-
-# Assets de la página de itch.io
-node scratch/itch_assets.cjs http://127.0.0.1:8802 dist/itch/assets
+# 3) Portada y capturas para la página (salen del build real)
+PLAYWRIGHT_PATH=/ruta/a/node_modules/playwright \
+  node tools/itch/page_assets.cjs dist/itch/carcosa-itch.zip dist/itch/assets
 ```
 
----
+El build en sí ya verifica:
 
-## 4. Sobre "migrar a Rust" (la pregunta que trajo a esto)
+- que el engine empaquetado importa **aislado del repo**, juega una partida
+  completa y que una partida 100 % IA sale **idéntica** a la del repo (si
+  falta un módulo o un dato, como `sim/policy_params.json` con los parámetros
+  afinados de los bots, el build falla);
+- `index.html` en la raíz, rutas relativas, y los límites de itch.io
+  (< 1.000 archivos, < 500 MB, < 200 MB por archivo, rutas < 240 caracteres);
+- el checksum de Pyodide.
 
-**No: Rust no resuelve el problema que bloquea la publicación.** Ver §5 para
-los números.
-
-El problema real es de **topología**, no de lenguaje: el motor de reglas está
-en Python y el navegador necesita ejecutarlo. Hay tres salidas, y la primera
-no requiere reescribir nada:
-
-1. **Publicar la partida grabada** (build A). Cero trabajo, cero infraestructura.
-2. **Desplegar el backend** y usar la build B. El repo ya tiene
-   `fly.toml`, `railway.toml`, `render.yaml` y `Dockerfile.server`. CORS ya
-   está en `allow_origins=["*"]`, así que el iframe de itch.io puede llamar
-   a la API (itch.io lo permite **solo por HTTPS**).
-3. **Correr el engine dentro del navegador con Pyodide** (CPython→WASM).
-   **Verificado en esta máquina:** el engine importa limpio en Pyodide
-   (incluido `hashlib.blake2b`, que usa el RNG) y una partida corre **idéntica
-   a Python nativo** (mismo seed, mismos 14 pasos, mismas acciones legales).
-   Coste: ~9,7 MB de WASM + 2,3 MB de stdlib, y el arranque del runtime.
-
-Pyodide es el camino interesante: **mantiene el motor en Python** (una sola
-fuente de verdad, que es la regla de oro del repo) y a la vez produce un build
-estático que itch.io puede servir sin backend. Rust obligaría a reescribir
-7.175 líneas de reglas y a mantener **dos** motores que pueden divergir.
+Resultado actual: **6,3 MB comprimido**, 24 archivos, 13,6 MB extraído (el
+mayor, `pyodide.asm.wasm`, 9,2 MB).
 
 ---
 
-## 5. Los números (por qué Rust no)
+## 3. Subirlo a itch.io
 
-**Rendimiento del motor** — `legal + step` medido:
-
-| Métrica | Python (nativo) |
-|---|---|
-| Coste por paso | **508 µs** |
-| Partida completa (400 pasos) | **203 ms** de CPU |
-| Rendimiento | ~2.000 pasos/s por núcleo |
-
-Para la carga real de un servidor de juegos, eso es **irrelevante**: una
-partida consume 0,2 s de CPU. Rust quizá dé 3-5×, o sea 0,05 s. La diferencia
-no cambia nada que un jugador pueda percibir.
-
-**Estabilidad del servidor** — medido, no supuesto:
-
-| Prueba | Resultado |
-|---|---|
-| 6 partidas concurrentes | todas 200 OK |
-| 48 requests concurrentes (`/state`, `/legal`) | todos 200, **0 tracebacks** |
-| Smoke del frontend | 18/18 |
-| Suite de tests | 536/537 (el que falla es del modelo PPO) |
-
-La "inestabilidad" que se percibía no venía de Python. Venía de dos cosas
-concretas, y **las dos ya están arregladas**:
-
-1. **Las 3 trampas del espectador** (auditoría 2026-09-26): la tensión `T` que
-   el frontend inventaba, el `stun` que siempre salía 0, y el mazo que no
-   coincidía con la carta revelada. Hoy `_state_summary` expone
-   `tension_T`, `stunned_remaining_rounds`, `boxes` y `box_at_room`, y
-   `hali-data.js` los lee. **Verificado en el código.**
-2. **Las políticas de bots que crasheaban** (`RandomPolicy`,
-   `HabitanteDeCarcosa`): la auditoría las marcaba como caídas al instante.
-   Hoy ambas corren una partida completa de 500 pasos **sin fallar**
-   (verificado con `--policy RANDOM` y `--policy HABITANTEDECARCOSA`).
-
-Lo que sí queda pendiente del auditor es P0 (`tools/compare_variants.py`,
-para comparar reglas lado a lado) y el test de contrato frontend↔server. Nada
-de eso es un problema de concurrencia ni de lenguaje.
-
-**El riesgo real de una reescritura:** el engine es la fuente única de verdad
-del juego, con 536 tests que lo cubren y un determinismo verificado byte a byte.
-Portarlo a Rust son 7.175 líneas por reescribir, más el `train/` (PyTorch) que
-también habría que mover o dejar en Python. El resultado sería **dos motores**
-que pueden divergir — el problema exacto que la regla de oro del repo existe
-para evitar.
+1. **Create new project** → *Kind of project*: **HTML**.
+2. **Uploads**: sube `dist/itch/carcosa-itch.zip` y marca **"This file will be
+   played in the browser"**.
+3. **Embed options**:
+   - *Viewport dimensions*: **1280 × 720**.
+   - Marca **Fullscreen button**. (Por debajo de unos 960 px de ancho la
+     interfaz se amontona: el tablero, las fichas y la barra de acciones no
+     caben.)
+   - *Mobile friendly*: **no**.
+   - *SharedArrayBuffer support*: **no** hace falta.
+4. **Visibilidad**: **Draft** (o **Restricted**, para compartirlo con
+   testers), nunca *Public* hasta cerrar §8. Juega una partida desde
+   la página de itch. Es lo único que no se pudo probar aquí: el CDN real de
+   itch (HTTPS en `html-classic.itch.zone`). Si el motor no arranca, la
+   pantalla de inicio muestra el error (hay un tope de 2 minutos) y la consola
+   del navegador da el detalle; lo que imprime Python sale con el prefijo `[motor]`.
+5. **Imágenes** (`dist/itch/assets/`): `cover.png` como *Cover image* (está al
+   doble de 630×500) y `shot-*.png` como *Screenshots*.
+6. **Archivos extra recomendados**: sube también
+   `docs/releases/Carcosa_Reglas_PnP_v2026-08-02.pdf` como descargable ("Reglas
+   Print & Play").
+7. **Publicar**: **todavía no.** El paso a *Public* espera al multijugador en
+   línea y al soporte móvil/táctil (§8). Cuando estén, se actualiza la ficha
+   (§4: texto, tags, *Mobile friendly*) y recién ahí se publica.
 
 ---
 
-## 6. Auditoría de terceros y atribución
+## 4. Ficha del proyecto
 
-Se revisó el repo entero y el build de itch.io buscando contenido de terceros.
+### Texto para la descripción
 
-### Lo que se publica: 100 % propio
+Borrador para la versión actual (pruebas). Al cerrar §8 hay que reescribir el
+párrafo de limitaciones y sumar los tags `online` y `mobile`.
 
-El ZIP `carcosa-hali.zip` tiene 12 archivos, todos del proyecto. Verificado:
-
-| Chequeo | Resultado |
-|---|---|
-| Requests externos en el build | **0** (las únicas URLs son `http://127.0.0.1:8765`, el default del modo live) |
-| Fuentes embebidas | **0** — el CSS usa stack de sistema (`Didot`, `Bodoni MT`, `Georgia`, `IBM Plex Mono`…) sin `@font-face` ni `@import` |
-| Imágenes / audio / librerías JS de terceros | **0** — todo el arte es Canvas 2D procedural (`hali-art.js`) |
-| Catálogo de reglas | `sim/rulebook.py` (código propio), no un catálogo externo |
-| Textos de cartas / estados / roles | **originales en español** — sin citas textuales de otros libros |
-
-### Lo que sí es de terceros en el repo (fuera del build)
-
-| Ítem | Qué es | Licencia | ¿Va a itch.io? |
-|---|---|---|---|
-| `godot_client/addons/godot_mcp/` | Addon MCP de Godot, © yurineko73 | **MIT** (trae su `LICENSE`) | No |
-| `get-pip.py` (raíz) | Bootstrap oficial de pip 25.3 (PSF) | MIT (header intacto) | No |
-
-Ambos son permisivos y ninguno se distribuye en itch.io.
-
-### Qué se corrigió (2026-11-28)
-
-| Dónde | Antes | Ahora |
-|---|---|---|
-| Metadatos de los 4 PDF (`docs/` y `docs/releases/`) | `Author: <nombre omitido>` (la dueña del PC, no autora del juego) / `Author: (anonymous)` / sin Author | `Author` y `Creator` = `Cristóbal Muñoz y Juan Páez`, `Title` correcto, `Copyright`/`Rights` = CC BY-NC-SA 4.0. Se preservan `CreateDate`, `ModifyDate`, `CreatorTool` y `Producer` |
-| `docs/Carcosa_Canon_Actualizado_PnP_v0_4.pdf` (y su copia en `docs/releases/`) | Sin créditos visibles | Bloque de créditos al pie de la portada (autoría, ambientación, licencia) |
-| `docs/releases/Carcosa_Reglas_PnP_v2026-08-02.pdf` | Sin créditos visibles | Página de créditos agregada al final (la portada estaba llena) |
-| `docs/releases/Carcosa_Libro_Tecnico_v0_2.pdf` | Sin créditos visibles | Solo metadatos (no hay hueco en la portada) |
-| `README.md` | Sin sección de autoría; mencionaba el universo "The Yellow King" (marca de Pelgrane Press) | Sección **Autoría y créditos**; nombre de universo corregido |
-| `web/hali/README.md` | Solo mencionaba a Chambers | Sección **Autoría y créditos** completa |
-| `docs/releases/Carcosa_Reglas_PnP_html_artefacto.md` | Sin créditos | Sección **13. Créditos y licencia** |
-| `web/hali/index.html` + `hali.css` | La app no acreditaba a nadie | Bloque de créditos en el panel "Consultar reglas" (autoría + Chambers/Bierce + licencia) |
-
-La corrección de los PDF es reproducible con `tools/pdf_credits.py` (usa
-`qpdf` + `exiftool` + `gs`; no depende de nada del proyecto):
-
-```bash
-.venv/bin/python tools/pdf_credits.py <pdf> --mode footer|colophon|meta
-```
-
-**Integridad verificada** token a token: el texto original de los 4 PDF sigue
-íntegro; lo único agregado son los bloques de créditos (13 páginas → 13, 10 → 11
-por el colofón, 7 → 7).
-
----
-
-## 7. Texto listo para la página de itch.io
-
-Copiá esto en la descripción del proyecto.
-
-> **CARCOSA** — un cooperativo de gestión de riesgo para 4 jugadores. La Casa
-> rota los mazos de habitaciones; ustedes buscan llaves, resisten el desgaste
-> de cordura y escapan por el Umbral.
+> **CARCOSA** — un cooperativo de horror para 1 a 4 jugadores.
 >
-> **Esto que estás viendo es una partida grabada con su visor**, no el juego en
-> vivo: podés reproducirla paso a paso, mirarla desde los cuatro asientos,
-> auto-jugar con los bots y abrir el catálogo completo de reglas (64 reglas).
-> El juego multijugador en vivo es una versión aparte.
+> Cuatro Pobres Almas recorren una casa de tres pisos que cambia bajo sus pies.
+> Para escapar, **todas** deben llegar juntas al Umbral de Amarillo con cuatro
+> llaves entre ellas, antes de que la Casa y el Rey de Amarillo les arranquen
+> la cordura.
 >
-> Todo el render es procedural (Canvas 2D), sin assets ni servicios de terceros.
+> - Juega en solitario contra la Casa (la IA mueve a tus compañeros) o con hasta 3
+>   personas más **en la misma pantalla**.
+> - Cada evento se resuelve con 1d6 + tu cordura: cuanto más te hunde la casa,
+>   peor te va.
+> - La partida se guarda sola en tu navegador.
+> - Todas las reglas se pueden consultar sin salir de la mesa.
 >
-> **Autoría:** CARCOSA es un juego de mesa original de **Cristóbal Muñoz y
-> Juan Páez**. El motor de reglas, el render y el código son de los dos
-> co-creadores.
+> Sin multijugador en línea por ahora. Pensado para teclado y mouse (no
+> móvil). La primera carga descarga unos 6 MB: el motor de reglas del juego
+> corre entero en tu navegador.
 >
-> **Ambientación:** el mito de Carcosa viene del relato «An Inhabitant of
-> Carcosa» (1886) de Ambrose Bierce y de los cuentos de Robert W. Chambers en
-> *The King in Yellow* (1895). Los cuatro «Cuentos de Amarillo» del juego
-> corresponden a los cuatro cuentos de Chambers. Ambas obras están en dominio
-> público; esta atribución es voluntaria.
+> **Autoría:** CARCOSA es un juego de mesa original de **Cristóbal Muñoz y Juan
+> Páez**.
 >
-> **Licencia:** CC BY-NC-SA 4.0.
+> **Ambientación:** el mito de Carcosa viene de «An Inhabitant of Carcosa»
+> (1886) de Ambrose Bierce y de los cuentos de Robert W. Chambers en *The King
+> in Yellow* (1895), ambos en dominio público.
+>
+> **Licencia:** CC BY-NC-SA 4.0. Incluye Pyodide (MPL 2.0) y CPython (PSF);
+> los avisos van en el paquete (`THIRD_PARTY_NOTICES.txt`).
 
-Metadata sugerida:
+### Metadata
 
 - **Título:** `CARCOSA`
-- **Genre:** Board Game · Strategy
-- **Tags:** `board-game`, `co-op`, `horror`, `isometric`, `card-game`, `solo`,
-  `strategy`, `dark-fantasy`, `web`
-- **Platforms:** solo **Web** (no marques Desktop/Mobile: no lo probaste).
+- **Genre:** *Strategy*. Otro que encaja es *Card Game*. "Board Game" no es un
+  género de itch.io; va como tag.
+- **Tags** (hasta 10, todos relevantes): `board-game`, `co-op`,
+  `local-co-op`, `horror`, `isometric`, `strategy`, `turn-based`,
+  `singleplayer`, `local-multiplayer`, `atmospheric`.
+- **Platforms:** solo **Web** (HTML5).
+- **Inputs:** Mouse, Keyboard.
+- **Precio:** *$0 or donate*. Según los foros de itch.io, los juegos HTML5 solo
+  aceptan donaciones, y la licencia CC BY-NC-SA ya es no comercial. Para cobrar
+  habría que subirlo como descargable y relicenciar.
 
 ---
 
-## 8. Resumen
+## 5. Qué se verificó y cómo
 
-1. **Publicá la build A hoy** (`dist/itch/hali-demo.html`), con la descripción
-   de §7: partida grabada + visor, no juego completo.
-2. **Atribución: resuelta.** No hay contenido de terceros con licencia en lo que
-   se publica; los créditos están puestos en los PDF, en la app y en los
-   READMEs. Solo falta tu confirmación de que el diseño es propio y el nombre
-   exacto de Juan en los metadatos.
-3. Si querés partida en vivo en itch.io: **despliegá el backend** (build B) o
-   **portá el engine a Pyodide** (verificado viable). No a Rust.
+| Prueba | Resultado |
+|---|---|
+| `pytest -q --ignore=tests/e2e_web` | 547 pasan, 1 falla preexistente (`test_smoke_pipeline`, modelo PPO; no toca el juego) |
+| `node --test tests/*.test.cjs` | 123/123 |
+| `tests/test_browser_api.py` (11) | partidas completas por la API del navegador; **servidor y navegador dan el mismo estado paso a paso**; exportar/importar continúa idéntico; la pausa frena a los bots; los bots usan los parámetros afinados |
+| `tools/itch/verify_build.cjs` (Chromium, iframe de otro origen) | 16/16: arranque del motor ~3 s (también si el CDN sirve el `.wasm` sin `application/wasm`); partida completa con clics en tablero y botones; recarga a mitad + «Continuar» con estado idéntico; dejar la partida, ver a la IA y volver con el historial completo; repetición; reporte; reglas; espectador con pausa/atrás; **0 errores de consola, 0 respuestas ≥ 400, 0 requests a otros dominios** |
+| Servidor de playtest (`scratch/hali_smoke.cjs` contra `uvicorn`) | 17/17: la versión con servidor sigue igual tras extraer `sim/session_core.py` |
+| Hotseat 2 personas (Chromium) | el turno pasa P1 → P2 en la misma pantalla; P3 y P4 los mueve la IA |
+| Gecko (Zen, base Firefox 160, headless) | el motor arranca en ~3,8 s y se jugaron 30 acciones hasta la ronda 16 |
+| Rendimiento en Pyodide (Node) | paso de bot ~13 ms, acción humana ~12 ms; partida de 405 pasos sin errores |
+
+**No verificado:** Safari/WebKit (el WebKit de Playwright no corre en este
+sistema) y el CDN real de itch.io (por eso el paso de Draft en §3).
+
+---
+
+## 6. Pendientes antes de publicar
+
+**Bloqueantes de desarrollo (siguiente paso, §8):**
+
+- [ ] **Multijugador en línea.**
+- [ ] **Soporte para móvil y pantalla táctil.**
+
+**Pendientes tuyos:**
+
+- [ ] **Cuenta de itch.io** y página del proyecto (§3), en Draft.
+- [ ] **Divulgación de IA generativa.** El formulario de itch.io pregunta por
+      Graphics, Sound, Text y **Code**, y cuenta cualquier uso aunque se
+      haya editado después. En el historial del repo hay 22 de 216 commits
+      con coautoría de IA (Claude, minimax), 6 de ellos en `web/hali`. Lo
+      honesto es marcar **Code**. Si alguno de los textos del juego (cartas,
+      reglas, "Cómo jugar") se escribió con IA, marca también **Text**.
+      Las páginas sin divulgación salen de los listados de itch.io.
+      Ojo: el `README.md` dice que "todo el código es obra de los dos
+      co-creadores". Si declaras código asistido por IA, conviene matizar esa
+      frase para que no se contradigan.
+- [ ] **Confirmar el diseño:** que el juego (3 pisos, 12 habitaciones, llaves,
+      el Rey, el Libro de Cámaras) es de ustedes y no la reimplementación de
+      un juego comercial.
+- [ ] **Nombre exacto de Juan** en créditos y metadatos de los PDF.
+- [ ] **Partida de prueba en Draft** desde la página real de itch.io.
+
+---
+
+## 7. Propiedad intelectual (resumen)
+
+- **Juego:** original de Cristóbal Muñoz y Juan Páez. Créditos en la app
+  (panel de reglas y pantalla de inicio), en los PDF y en los README.
+- **Ambientación:** Chambers (1895) y Bierce (1886), dominio público. Evita
+  "The Yellow King" en título y metadata: es marca de Pelgrane Press (*The
+  Yellow King RPG*). No copies nada de las expansiones de *Arkham Horror*
+  ambientadas en Carcosa (Fantasy Flight Games).
+- **Terceros en el paquete:** Pyodide (MPL 2.0) y CPython (PSF License). El
+  ZIP incluye `THIRD_PARTY_NOTICES.txt` y los textos de licencia en
+  `LICENSES/`. El arte es procedural (Canvas 2D), sin imágenes, fuentes ni
+  audio de terceros.
+- Fuera del paquete (no se publican): `godot_client/addons/godot_mcp/` (MIT) y
+  `get-pip.py` (MIT).
+
+---
+
+## 8. Siguiente paso antes del release: multijugador en línea y móvil/táctil
+
+El release público espera a estas dos cosas. Lo que sigue es el estado actual
+del código (verificado) y lo que falta para cada una.
+
+### 8.1 Multijugador en línea
+
+**Qué ya existe:** `sim/game_server.py` tiene partidas con asientos remotos,
+`/claim` para reclamar asiento, WebSocket por partida, persistencia en
+PostgreSQL y `render.yaml` para desplegarlo. El frontend ya sabe jugar contra
+él (`LiveClient`).
+
+**Qué falta, en orden:**
+
+1. **Ocultar información por jugador.** Hoy `_state_summary`
+   (`sim/session_core.py`) devuelve a todos los mazos de todas las
+   habitaciones (cartas y posición), el de Motemey y el de las cajas. Contra
+   un servidor público, cualquiera lo lee desde la consola. Hay que filtrar
+   por asiento lo que está boca abajo, y tests que lo comprueben.
+2. **Asientos con dueño real.** Hoy un asiento se reclama con un `client_id`
+   que elige el navegador, y `takeover=true` permite quitárselo a otro: es un
+   modelo de confianza entre amigos. Hace falta un código de sala y un token
+   por asiento emitido por el servidor.
+3. **Endurecer el servidor:** CORS limitado a los orígenes de itch.io (hoy
+   `allow_origins=["*"]`), límite de partidas y de requests por cliente, y
+   expiración de salas.
+4. **Desplegarlo por HTTPS/WSS** (itch.io solo deja llamar a APIs HTTPS).
+5. **Lobby en el build de itch.io:** junto a la partida local, «Crear sala» y
+   «Unirse con código». El modo en línea usa el servidor como autoridad; el
+   motor en el navegador sigue para jugar solo u hotseat.
+6. **Reconexión:** cortes de red y pestañas cerradas a mitad de partida.
+
+### 8.2 Móvil y pantalla táctil
+
+**Estado actual:** el tablero solo escucha eventos de mouse (`mousedown`,
+`mousemove`, `click`, `wheel` en `_bindInput`). Un toque se convierte en clic,
+pero no se puede arrastrar la cámara ni hacer zoom, y la consulta de reglas
+con «Mayús + clic» no existe en táctil. Bajo 900 px de ancho la interfaz se
+amontona.
+
+**Qué falta:**
+
+1. **Entrada táctil** con Pointer Events: tocar para moverse, arrastrar con un
+   dedo para la cámara, pellizcar para el zoom y mantener pulsado para
+   consultar la regla de una sala.
+2. **Interfaz para pantallas chicas:** fichas de jugadores plegables, barra de
+   acciones como panel inferior, crónica como cajón, y objetivos táctiles de
+   44 px o más. Debe funcionar en vertical y en horizontal.
+3. **Probar en dispositivos reales:** Safari en iOS (el WebKit no se pudo
+   probar en esta máquina) y Chrome en Android. Hay que medir el arranque del
+   motor y la memoria, y avisar que la primera carga baja unos 6 MB de datos
+   móviles.
+4. **En itch.io:** marcar *Mobile friendly* y elegir la orientación.
+
+### 8.3 Después del release (no bloquea)
+
+- **Textos del catálogo de reglas:** algunas reglas muestran identificadores
+  técnicos entre paréntesis (p. ej. `USE_OBJECT`, `get_legal_actions`). Vienen
+  de `sim/rulebook.py`.
+- **Mesa de análisis y visualizador de red:** están ocultos en el build de
+  itch.io (son herramientas de playtest); siguen en la versión con servidor.

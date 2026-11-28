@@ -55,6 +55,25 @@ Contrato de API (única fuente que consumen los frontends):
 - `POST /act` → aplica acción y devuelve nuevo estado
 - `POST /claim` → reclamar asiento humano (multijugador remoto)
 
+### Jugar en el navegador sin servidor (build de itch.io)
+
+El motor de Python corre dentro del navegador con Pyodide, así que el juego se
+publica como HTML5 estático y sigue habiendo una sola fuente de verdad
+(`engine/`). La lógica de partida la comparten el servidor y el navegador
+(`sim/session_core.py`); `sim/browser_api.py` atiende las mismas rutas que el
+server.
+
+```bash
+.venv/bin/python tools/build_itch_package.py -o dist/itch/carcosa-itch.zip
+PLAYWRIGHT_PATH=/ruta/a/node_modules/playwright node tools/itch/verify_build.cjs dist/itch/carcosa-itch.zip
+```
+
+Guía de publicación, ficha y pendientes: [docs/ITCHIO_PUBLISH.md](docs/ITCHIO_PUBLISH.md).
+
+**Siguiente paso antes del release público:** multijugador en línea y soporte
+para móvil / pantalla táctil (plan en la guía, §8). Hasta entonces el build
+de itch.io es solo para pruebas (Draft o Restricted).
+
 ### Simulación headless
 
 ```bash
