@@ -1,269 +1,369 @@
 """
-tools/build_itch_package.py — Empaqueta HALI como proyecto HTML5 para itch.io.
+tools/build_itch_package.py — Empaqueta CARCOSA como juego HTML5 JUGABLE para itch.io.
 
 POR QUÉ ESTO EXISTE
 -------------------
-itch.io sirve los juegos HTML5 desde SU CDN: no hay backend, no hay proceso
-Python, no hay WebSocket. El frontend HALI es un cliente delgado del
-`game_server` (reglas en `engine/`, no en el JS), así que una build "servida
-desde el repo" no funciona sola en itch.io: `/legal`, `/act` y `/rulebook`
-devolverían 404.
+itch.io sirve los juegos HTML5 desde SU CDN: no hay backend ni proceso Python.
+Las reglas de CARCOSA viven solo en `engine/` (Python) y el frontend HALI nunca
+decide legalidad: pide /legal y envía /act. Para que el juego se pueda JUGAR en
+itch.io (no solo mirar una partida grabada), este build mete el engine en el
+navegador:
 
-Este script produce las DOS formas de publicarlo:
+  · Pyodide (CPython compilado a WebAssembly) corre en un Web Worker
+    (`web/hali/engine-worker.js`).
+  · `engine/` + los módulos de `sim/` que hacen falta viajan en
+    `carcosa-engine.zip`, y `sim/browser_api.py` atiende las mismas rutas que
+    `sim/game_server.py` usando la MISMA lógica (`sim/session_core.py`).
+  · `web/hali/js/hali-local.js` es el cliente: mismo contrato que LiveClient.
 
-  1. `--mode replay` (por defecto) — build autocontenida de UN solo archivo
-     HTML con la demo embebida. Se sube a itch.io tal cual (HTML5 de un
-     archivo, sin ZIP). Es lo que hay que subir HOY.
+Una sola fuente de verdad de las reglas; cero servidores.
 
-  2. `--mode client` — build de cliente completo para cuando exista un
-     backend público HTTPS (itch.io SÍ permite llamar a una API externa, pero
-     solo por HTTPS). Incluye el catálogo de reglas como archivo estático para
-     que "Consultar reglas" no dependa del backend.
-
-REGLAS DE itch.io QUE ESTE SCRIPT RESPETA
+REGLAS DE itch.io QUE ESTE SCRIPT VERIFICA
 ------------------------------------------
-  · `index.html` en la RAÍZ del ZIP (no dentro de una carpeta).
-  · Rutas RELATIVAS: el juego vive en un subdirectorio del CDN de itch.io, así
-    que una ruta que empieza con `/` sale del proyecto y falla.
-  · Mayúsculas/minúsculas EXACTAS: el servidor de itch.io distingue mayúsculas
-    (un 403 donde tu Mac no falla).
-  · Nada de CDNs ni APIs externas sin HTTPS.
-  · Sin `</script` dentro del JS embebido ni del JSON embebido.
+  · `index.html` en la RAÍZ del ZIP.
+  · Rutas RELATIVAS (el juego vive en un subdirectorio del CDN).
+  · Sin requests a otros dominios: Pyodide va dentro del ZIP, no por CDN.
+  · Límites: < 1.000 archivos, < 500 MB extraído, < 200 MB por archivo,
+    rutas < 240 caracteres.
+  · Los módulos ES se sirven como `.js` (no `.mjs`), para no depender de que el
+    CDN declare bien el MIME de `.mjs`.
 
 Uso:
-    # 1) Lo que se sube hoy a itch.io (un archivo HTML)
-    python3 tools/build_itch_package.py --mode replay -o dist/itch/hali-demo.html
-
-    # 2) Build de cliente (ZIP) con catálogo de reglas estático
-    python3 tools/build_itch_package.py --mode client -o dist/itch/carcosa-hali.zip
+    .venv/bin/python tools/build_itch_package.py -o dist/itch/carcosa-itch.zip
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
+import tarfile
+import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HALI = ROOT / "web" / "hali"
+LICENSES = Path(__file__).resolve().parent / "itch" / "licenses"
 sys.path.insert(0, str(ROOT))
 
-# Orden real de los <script> en web/hali/index.html. hali-core.js publica el
-# objeto `HALI`; hali-rules.js lo extiende, así que el orden importa.
-JS_ORDER = [
-    "hali-core.js", "hali-rules.js", "hali-art.js", "hali-cards.js",
-    "hali-events.js", "hali-data.js", "hali-analysis.js", "hali-main.js",
+# Pyodide fijado por versión y checksum del tarball de npm (reproducible).
+PYODIDE_VERSION = "314.0.8"  # CPython 3.14.2
+PYODIDE_SHA256 = "9a52704e0ae5b07aaacb8e4fed9f1658e8024694a078695ea45ac79dee4cefcb"
+PYODIDE_URL = f"https://registry.npmjs.org/pyodide/-/pyodide-{PYODIDE_VERSION}.tgz"
+# Archivos del runtime: origen en el paquete npm → nombre servido.
+PYODIDE_FILES = {
+    "pyodide.mjs": "pyodide.esm.js",
+    "pyodide.asm.mjs": "pyodide.asm.js",
+    "pyodide.asm.wasm": "pyodide.asm.wasm",
+    "python_stdlib.zip": "python_stdlib.zip",
+    "pyodide-lock.json": "pyodide-lock.json",
+}
+
+# Módulos de sim/ que necesita el engine en el navegador (engine/ va entero).
+# El build lo VERIFICA importándolos aislado del repo: si falta uno, falla.
+SIM_MODULES = [
+    "__init__", "session_core", "browser_api", "runner", "metrics",
+    "policies", "rulebook", "memory", "pathing",
 ]
+# Datos que esos módulos leen del disco. Sin policy_params.json los bots GOAL
+# caen en silencio a los parámetros por defecto y juegan OTRA partida.
+SIM_DATA = ["policy_params.json"]
+
+DEMO_REPLAY = HALI / "replays" / "goal_s4_win.json"
+
+ITCH_MAX_FILES = 1000
+ITCH_MAX_TOTAL = 500 * 1024 * 1024
+ITCH_MAX_FILE = 200 * 1024 * 1024
+ITCH_MAX_PATH = 240
 
 
-def _check_inline_safety(text: str, label: str) -> None:
-    if "</script" in text:
-        raise SystemExit(f"{label} contiene '</script' — inseguro para inline.")
+# ── Pyodide ──────────────────────────────────────────────────────────────────
+
+
+def _cache_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "carcosa"
+
+
+def pyodide_tarball(explicit: str | None) -> Path:
+    """Devuelve el tarball de Pyodide verificado (lo descarga una vez)."""
+    path = Path(explicit) if explicit else _cache_dir() / f"pyodide-{PYODIDE_VERSION}.tgz"
+    if not path.exists():
+        if explicit:
+            raise SystemExit(f"No existe {path}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        print(f"Descargando Pyodide {PYODIDE_VERSION} (una vez) → {path}")
+        with urllib.request.urlopen(PYODIDE_URL, timeout=120) as r:
+            data = r.read()
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != PYODIDE_SHA256:
+        raise SystemExit(
+            f"Checksum de Pyodide inesperado para {path}:\n  {digest}\n"
+            f"esperado {PYODIDE_SHA256}. Borra el archivo y vuelve a ejecutar."
+        )
+    return path
+
+
+def _patch_runtime(name: str, data: bytes) -> bytes:
+    """Sirve los módulos como .js: renombra la única referencia interna."""
+    if name not in ("pyodide.mjs", "pyodide.asm.mjs"):
+        return data
+    text = data.decode("utf-8")
+    n = text.count("pyodide.asm.mjs")
+    if n != 1:
+        raise SystemExit(
+            f"{name}: se esperaba 1 referencia a 'pyodide.asm.mjs' y hay {n}. "
+            "¿Cambió la versión de Pyodide? Revisa _patch_runtime."
+        )
+    return text.replace("pyodide.asm.mjs", "pyodide.asm.js").encode("utf-8")
+
+
+def stage_pyodide(tgz: Path, dest: Path) -> None:
+    dest.mkdir(parents=True)
+    with tarfile.open(tgz, "r:gz") as tf:
+        for src, served in PYODIDE_FILES.items():
+            member = tf.getmember(f"package/{src}")
+            data = tf.extractfile(member).read()
+            (dest / served).write_bytes(_patch_runtime(src, data))
+
+
+# ── Engine ───────────────────────────────────────────────────────────────────
+
+
+def build_engine_zip() -> bytes:
+    """engine/ completo + los módulos de sim/ del navegador y sus datos."""
+    buf = io.BytesIO()
+    files = sorted(
+        p for p in (ROOT / "engine").rglob("*") if p.is_file() and "__pycache__" not in p.parts
+        and p.suffix in (".py", ".json")
+    ) + [ROOT / "sim" / f"{m}.py" for m in SIM_MODULES] + [ROOT / "sim" / f for f in SIM_DATA]
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in files:
+            info = zipfile.ZipInfo(p.relative_to(ROOT).as_posix(), date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, p.read_bytes())
+    return buf.getvalue()
+
+
+_ENGINE_CHECK = r"""
+import hashlib, json, random, sys
+sys.path.insert(0, sys.argv[1])
+from sim import browser_api as api
+from sim.policies import _load_policy_params
+assert _load_policy_params(), 'policy_params.json no se cargó: los bots usarían otros parámetros' 
+for name, mod in list(sys.modules.items()):
+    f = getattr(mod, '__file__', None) or ''
+    if name.split('.')[0] in ('engine', 'sim', 'train') and not f.startswith(sys.argv[1]):
+        raise SystemExit(f'{name} se importó desde fuera del paquete: {f}')
+def call(m, p, b=None):
+    o = json.loads(api.handle(m, p, json.dumps(b) if b is not None else None))
+    assert o['status'] == 200, (p, o)
+    return o['data']
+cfg = [{'pid': 'P1', 'control': 'local'}] + [{'pid': p, 'control': 'bot'} for p in ('P2', 'P3', 'P4')]
+d = call('POST', '/start', {'seed': 3, 'players_config': cfg, 'client_id': 'c', 'bot_policy': 'GOAL'})
+gid, rnd = d['game_id'], random.Random(3)
+for _ in range(4000):
+    if d['done']:
+        break
+    if d['pending_bots']:
+        d = call('POST', '/bot_step', {'game_id': gid}); continue
+    actor = d['state']['active_actor']
+    a = rnd.choice(call('GET', f'/legal/{gid}/{actor}')['actions'])
+    d = call('POST', '/act', {'game_id': gid, 'actor': actor, 'action_type': a['type'],
+                               'action_data': a['data'], 'client_id': 'c'})
+assert d['done'], 'la partida de prueba no terminó'
+# Partida 100% IA (sin azar del test): huella para comparar con el repo.
+b = call('POST', '/start', {'seed': 11, 'players_config': [{'pid': p, 'control': 'bot'} for p in ('P1', 'P2', 'P3', 'P4')], 'bot_policy': 'GOAL'})
+while not b['done']:
+    b = call('POST', '/bot_step', {'game_id': b['game_id']})
+log = json.dumps(b['state']['action_log'], sort_keys=True)
+print(json.dumps({'outcome': d['outcome'], 'steps': d['step'], 'bots_outcome': b['outcome'],
+                  'bots_steps': b['step'], 'bots_hash': hashlib.sha256(log.encode()).hexdigest()}))
+"""
+
+
+def _run_check(src_dir: str) -> dict:
+    res = subprocess.run(
+        [sys.executable, "-I", "-c", _ENGINE_CHECK, src_dir],
+        capture_output=True, text=True, cwd=src_dir, timeout=600,
+    )
+    if res.returncode != 0:
+        raise SystemExit(f"El engine no funciona desde {src_dir}:\n" + res.stderr[-3000:])
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def verify_engine_zip(engine_zip: bytes) -> dict:
+    """El paquete, AISLADO del repo, juega la MISMA partida que el repo.
+
+    Si falta un módulo, el import falla; si falta un dato (p. ej. los
+    parámetros de los bots), la partida de la IA diverge y el build falla.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        zipfile.ZipFile(io.BytesIO(engine_zip)).extractall(tmp)
+        packaged = _run_check(tmp)
+    repo = _run_check(str(ROOT))
+    if packaged != repo:
+        raise SystemExit(
+            "El engine empaquetado juega distinto que el repo (¿falta un archivo de datos?):\n"
+            f"  paquete: {packaged}\n  repo:    {repo}"
+        )
+    return packaged
+
+
+# ── Frontend ─────────────────────────────────────────────────────────────────
+
+
+def script_order(html: str) -> list[str]:
+    """El orden real de los <script src> de index.html (hali-core.js primero)."""
+    return re.findall(r'<script src="(js/[^"]+\.js)"></script>', html)
+
+
+def build_index(html: str) -> str:
+    html, n = re.subn(r"<title>.*?</title>", "<title>CARCOSA</title>", html, count=1, flags=re.S)
+    if n != 1:
+        raise SystemExit("index.html sin <title>")
+    flag = (
+        "<!-- Build sin servidor (itch.io): el engine corre en el navegador. -->\n"
+        "  <script>window.HALI_STANDALONE = true;</script>\n  "
+    )
+    first = html.find('<script src="js/')
+    if first < 0:
+        raise SystemExit("index.html sin <script src=\"js/...\">")
+    return html[:first] + flag + html[first:]
 
 
 def build_rulebook_json() -> str:
-    """Genera el catálogo de reglas como JSON estático.
-
-    El botón "Consultar reglas" pide GET /rulebook al servidor. Sin backend
-    eso es un 404; el catálogo son datos estáticos, así que se puede embeber
-    en el paquete y el panel sigue funcionando sin servidor.
-    """
     from sim.rulebook import get_rulebook  # import tardío: engine en sys.path
 
-    payload = get_rulebook()
-    text = json.dumps(payload, ensure_ascii=False, indent=1)
-    _check_inline_safety(text, "el catálogo de reglas")
-    return text
+    return json.dumps(get_rulebook(), ensure_ascii=False, indent=1)
 
 
-def _patch_rules_fetch(js: str) -> str:
-    """Hace que la consulta de reglas use un catálogo estático si existe.
+NOTICES = f"""CARCOSA — avisos de terceros
+============================
 
-    En vez de `base + '/rulebook'` (que en itch.io es un 404), se intenta
-    primero `rulebook.json` relativo. Si tampoco está, se cae al
-    comportamiento original.
-    """
-    old = """      fetchRulebook: cfg.fetchRulebook || (async (base) => {
-        const res = await fetch(base + '/rulebook', { headers: { Accept: 'application/json' } });
-        if (!res.ok) throw Object.assign(new Error(`GET /rulebook → ${res.status}`), { kind: 'network' });
-        return res.json();
-      }),"""
-    new = """      fetchRulebook: cfg.fetchRulebook || (async (base) => {
-        // Catálogo embebido (build de un archivo, sin servidor).
-        if (window.HALI_EMBEDDED_RULEBOOK) return window.HALI_EMBEDDED_RULEBOOK;
-        // Catálogo estático (itch.io / build sin backend): sin servidor.
-        try {
-          const st = await fetch('rulebook.json', { headers: { Accept: 'application/json' } });
-          if (st.ok) return st.json();
-        } catch (e) { /* sin catálogo estático: se intenta el servidor */ }
-        const res = await fetch(base + '/rulebook', { headers: { Accept: 'application/json' } });
-        if (!res.ok) throw Object.assign(new Error(`GET /rulebook → ${res.status}`), { kind: 'network' });
-        return res.json();
-      }),"""
-    if old not in js:
-        raise SystemExit(
-            "El patrón de fetchRulebook cambió en hali-rules.js — "
-            "revisá el parche de tools/build_itch_package.py."
-        )
-    return js.replace(old, new, 1)
+Este paquete incluye software de terceros para ejecutar el motor del juego
+(escrito en Python) dentro del navegador. No se modificó su código, salvo
+renombrar dos archivos de .mjs a .js (y la referencia interna entre ellos).
 
+Pyodide {PYODIDE_VERSION}  (carpeta pyodide/)
+  Licencia: Mozilla Public License 2.0 — texto en LICENSES/Pyodide-MPL-2.0.txt
+  Código fuente: https://github.com/pyodide/pyodide
 
-def _html_body(html: str) -> str:
-    """Extrae el <body> sin los <script> (van aparte, inline o como archivos)."""
-    if "<body>" not in html:
-        raise SystemExit("index.html sin <body>")
-    return html.split("<body>", 1)[1].split("<script", 1)[0]
+CPython 3.14.2 (incluido en Pyodide: pyodide.asm.wasm y python_stdlib.zip)
+  Licencia: PSF License Agreement — texto en LICENSES/CPython-PSF-LICENSE.txt
+  Código fuente: https://github.com/python/cpython
 
-
-def _read_js() -> str:
-    parts = []
-    for name in JS_ORDER:
-        text = (HALI / "js" / name).read_text(encoding="utf-8")
-        _check_inline_safety(text, name)
-        parts.append(text)
-    return "\n\n".join(parts)
-
-
-def build_single_html(out_path: Path, replay_path: Path | None) -> Path:
-    """Build de UN solo archivo HTML (subida directa a itch.io, sin ZIP)."""
-    css = (HALI / "hali.css").read_text(encoding="utf-8")
-    js = _patch_rules_fetch(_read_js())
-    html = (HALI / "index.html").read_text(encoding="utf-8")
-    body = _html_body(html)
-
-    # Catálogo de reglas embebido: sin backend, "Consultar reglas" sigue
-    # funcionando (si no, haría GET /rulebook → 404 y el panel queda vacío).
-    rulebook_text = build_rulebook_json()
-    rulebook_embed = (
-        "<script>\nwindow.HALI_EMBEDDED_RULEBOOK = "
-        + rulebook_text
-        + ";\n</script>\n"
-    )
-
-    embed = ""
-    if replay_path is not None:
-        replay_text = replay_path.read_text(encoding="utf-8")
-        json.loads(replay_text)  # valida que sea JSON
-        _check_inline_safety(replay_text, "el replay")
-        embed = f"<script>\nwindow.HALI_EMBEDDED_REPLAY = {replay_text};\n</script>\n"
-
-    # Sin backend: el lobby "live" (crear partida, unirse, servidor) no puede
-    # funcionar, y el catálogo de reglas tampoco. Se ocultan para no prometer
-    # algo que no está, y se deja el replay embebido como única fuente.
-    body = re.sub(
-        r'<details id="source-panel".*?</details>',
-        """  <details id="source-panel">
-    <summary>Partida</summary>
-    <p class="analysis-hint">Esta es una partida grabada: se reproduce, se pausa y se
-      avanza paso a paso. La partida en vivo necesita un servidor propio.</p>
-  </details>""",
-        body,
-        flags=re.S,
-    )
-    extra_css = "#live-tools, #action-bar { display: none !important; }\n"
-
-    out = f"""<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CARCOSA · el lago a través del cual se ve Carcosa</title>
-<style>
-{css}
-{extra_css}</style>
-</head>
-<body>
-{body}
-{rulebook_embed}{embed}<script>
-{js}
-</script>
-</body>
-</html>
+El juego CARCOSA (motor de reglas, frontend HALI y textos) es de Cristóbal
+Muñoz y Juan Páez, bajo CC BY-NC-SA 4.0 (LICENSES/CARCOSA-CC-BY-NC-SA-4.0.txt).
 """
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(out, encoding="utf-8")
-    return out_path
 
 
-def build_zip(out_path: Path, replay_path: Path | None) -> Path:
-    """Build ZIP: index.html en la raíz + assets con rutas relativas.
+# ── Verificación de límites de itch.io ───────────────────────────────────────
 
-    Para cuando haya un backend público HTTPS: el cliente habla con la API
-    externa (itch.io lo permite si es HTTPS) y el catálogo de reglas viaja
-    como archivo estático.
-    """
-    staging = out_path.parent / (out_path.stem + "_staging")
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir(parents=True)
 
-    css = (HALI / "hali.css").read_text(encoding="utf-8")
-    (staging / "hali.css").write_text(css, encoding="utf-8")
+def verify_staging(staging: Path) -> dict:
+    files = [p for p in staging.rglob("*") if p.is_file()]
+    rel = [p.relative_to(staging).as_posix() for p in files]
+    total = sum(p.stat().st_size for p in files)
+    biggest = max(files, key=lambda p: p.stat().st_size)
+    problems = []
+    if "index.html" not in rel:
+        problems.append("falta index.html en la raíz")
+    if len(files) >= ITCH_MAX_FILES:
+        problems.append(f"{len(files)} archivos (límite {ITCH_MAX_FILES})")
+    if total >= ITCH_MAX_TOTAL:
+        problems.append(f"{total} bytes extraído (límite {ITCH_MAX_TOTAL})")
+    if biggest.stat().st_size >= ITCH_MAX_FILE:
+        problems.append(f"{biggest.name} supera {ITCH_MAX_FILE} bytes")
+    long_paths = [r for r in rel if len(r) >= ITCH_MAX_PATH]
+    if long_paths:
+        problems.append(f"rutas demasiado largas: {long_paths[:3]}")
+    # Rutas absolutas en lo que escribimos nosotros (no en el runtime de Pyodide).
+    for p in files:
+        if p.suffix not in (".html", ".css", ".js") or "pyodide" in p.parts:
+            continue
+        text = p.read_text(encoding="utf-8")
+        for m in re.finditer(r'(?:src|href)="/(?!/)|url\(\s*["\']?/(?!/)|fetch\(\s*["\']/', text):
+            problems.append(f"ruta absoluta en {p.relative_to(staging)}: …{text[m.start():m.start() + 40]}")
+    if problems:
+        raise SystemExit("El paquete no cumple los requisitos de itch.io:\n  - " + "\n  - ".join(problems))
+    return {"files": len(files), "bytes": total, "biggest": (biggest.relative_to(staging).as_posix(), biggest.stat().st_size)}
 
-    (staging / "js").mkdir()
-    for name in JS_ORDER:
-        text = (HALI / "js" / name).read_text(encoding="utf-8")
-        if name == "hali-rules.js":
-            text = _patch_rules_fetch(text)
-        (staging / "js" / name).write_text(text, encoding="utf-8")
 
-    # Catálogo de reglas estático: el panel funciona sin backend.
-    (staging / "rulebook.json").write_text(build_rulebook_json(), encoding="utf-8")
+# ── Build ────────────────────────────────────────────────────────────────────
 
-    # Replay de demo: el proyecto abre con algo que ver, sin pedir nada.
-    if replay_path is not None:
-        (staging / "replays").mkdir(exist_ok=True)
-        shutil.copy(replay_path, staging / "replays" / replay_path.name)
 
-    html = (HALI / "index.html").read_text(encoding="utf-8")
-    (staging / "index.html").write_text(html, encoding="utf-8")
+def build(out_path: Path, tgz: Path) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        staging = Path(tmp) / "carcosa"
+        staging.mkdir()
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path in sorted(staging.rglob("*")):
-            if path.is_file():
-                # Nombre con separadores "/" — itch.io exige eso.
-                zf.write(path, path.relative_to(staging).as_posix())
-    shutil.rmtree(staging)
-    return out_path
+        html = (HALI / "index.html").read_text(encoding="utf-8")
+        (staging / "index.html").write_text(build_index(html), encoding="utf-8")
+        shutil.copy(HALI / "hali.css", staging / "hali.css")
+        shutil.copy(HALI / "engine-worker.js", staging / "engine-worker.js")
+        (staging / "js").mkdir()
+        scripts = script_order(html)
+        if "js/hali-local.js" not in scripts:
+            raise SystemExit("index.html no carga js/hali-local.js (cliente sin servidor)")
+        for rel in scripts:
+            shutil.copy(HALI / rel, staging / rel)
+
+        stage_pyodide(tgz, staging / "pyodide")
+
+        engine_zip = build_engine_zip()
+        smoke = verify_engine_zip(engine_zip)
+        (staging / "carcosa-engine.zip").write_bytes(engine_zip)
+
+        (staging / "rulebook.json").write_text(build_rulebook_json(), encoding="utf-8")
+        (staging / "replays").mkdir()
+        shutil.copy(DEMO_REPLAY, staging / "replays" / DEMO_REPLAY.name)
+
+        lic = staging / "LICENSES"
+        lic.mkdir()
+        shutil.copy(LICENSES / "Pyodide-MPL-2.0.txt", lic / "Pyodide-MPL-2.0.txt")
+        shutil.copy(LICENSES / "CPython-PSF-LICENSE.txt", lic / "CPython-PSF-LICENSE.txt")
+        shutil.copy(ROOT / "LICENSE", lic / "CARCOSA-CC-BY-NC-SA-4.0.txt")
+        (staging / "THIRD_PARTY_NOTICES.txt").write_text(NOTICES, encoding="utf-8")
+
+        stats = verify_staging(staging)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path in sorted(staging.rglob("*")):
+                if path.is_file():
+                    # Separadores "/" en los nombres — itch.io lo exige.
+                    zf.write(path, path.relative_to(staging).as_posix())
+    stats["smoke"] = smoke
+    return stats
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--mode", choices=["replay", "client"], default="replay",
-        help="replay = un HTML autocontenido (subida directa). "
-             "client = ZIP de cliente para backend público HTTPS.",
-    )
-    ap.add_argument("-o", "--output", required=True)
-    ap.add_argument(
-        "--replay", default=str(HALI / "replays" / "goal_s4_win.json"),
-        help="replay de demo a embeber/copiar",
-    )
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-o", "--output", default=str(ROOT / "dist" / "itch" / "carcosa-itch.zip"))
+    ap.add_argument("--pyodide-tgz", default=None,
+                    help=f"tarball de npm pyodide-{PYODIDE_VERSION}.tgz ya descargado (build sin red)")
     args = ap.parse_args()
 
     out = Path(args.output)
-    replay = Path(args.replay) if args.replay else None
-    if replay is not None and not replay.exists():
-        raise SystemExit(f"No existe el replay: {replay}")
-
-    if args.mode == "replay":
-        path = build_single_html(out, replay)
-        kb = out.stat().st_size / 1024
-        print(f"HALI single-file: {path} ({kb:.0f} KB) — demo embebida, sin backend")
-        print("Subida directa a itch.io: Kind of Game = HTML, marcar 'played in the browser'.")
-    else:
-        path = build_zip(out, replay)
-        kb = out.stat().st_size / 1024
-        with zipfile.ZipFile(path) as zf:
-            names = zf.namelist()
-        print(f"HALI client ZIP: {path} ({kb:.0f} KB, {len(names)} archivos)")
-        print(f"  index.html en la raíz: {'index.html' in names}")
-        print("  Rutas relativas + mayúsculas exactas: OK")
-        print("  Sube el ZIP tal cual (itch.io lo descomprime y sirve desde su CDN).")
+    stats = build(out, pyodide_tarball(args.pyodide_tgz))
+    mb = out.stat().st_size / 1024 / 1024
+    print(f"CARCOSA jugable para itch.io: {out} ({mb:.1f} MB comprimido)")
+    print(f"  {stats['files']} archivos · {stats['bytes'] / 1024 / 1024:.1f} MB extraído · "
+          f"el mayor: {stats['biggest'][0]} ({stats['biggest'][1] / 1024 / 1024:.1f} MB)")
+    print(f"  engine aislado del repo: partida completa → {stats['smoke']['outcome']} "
+          f"en {stats['smoke']['steps']} pasos; partida de IA idéntica a la del repo")
+    print("  Sube el ZIP tal cual: Kind of project = HTML, 'This file will be played in the browser'.")
 
 
 if __name__ == "__main__":
