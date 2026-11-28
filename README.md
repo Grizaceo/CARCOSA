@@ -1,6 +1,6 @@
 # CARCOSA
 
-Motor de simulación, entrenamiento y documentación canónica para el juego de mesa cooperativo **CARCOSA** (universo *The Yellow King / Carcosa*): 3 pisos, 12 habitaciones + pasillos, 4 jugadores vs monstruos y el Rey, recolectar 4 llaves y escapar por el Umbral.
+Motor de simulación, entrenamiento y documentación canónica para el juego de mesa cooperativo **CARCOSA** (universo *Carcosa*, de Robert W. Chambers y Ambrose Bierce): 3 pisos, 12 habitaciones + pasillos, 4 jugadores vs monstruos y el Rey, recolectar 4 llaves y escapar por el Umbral.
 
 El repositorio combina tres capas:
 
@@ -55,6 +55,25 @@ Contrato de API (única fuente que consumen los frontends):
 - `POST /act` → aplica acción y devuelve nuevo estado
 - `POST /claim` → reclamar asiento humano (multijugador remoto)
 
+### Jugar en el navegador sin servidor (build de itch.io)
+
+El motor de Python corre dentro del navegador con Pyodide, así que el juego se
+publica como HTML5 estático y sigue habiendo una sola fuente de verdad
+(`engine/`). La lógica de partida la comparten el servidor y el navegador
+(`sim/session_core.py`); `sim/browser_api.py` atiende las mismas rutas que el
+server.
+
+```bash
+.venv/bin/python tools/build_itch_package.py -o dist/itch/carcosa-itch.zip
+PLAYWRIGHT_PATH=/ruta/a/node_modules/playwright node tools/itch/verify_build.cjs dist/itch/carcosa-itch.zip
+```
+
+Guía de publicación, ficha y pendientes: [docs/ITCHIO_PUBLISH.md](docs/ITCHIO_PUBLISH.md).
+
+**Siguiente paso antes del release público:** multijugador en línea y soporte
+para móvil / pantalla táctil (plan en la guía, §8). Hasta entonces el build
+de itch.io es solo para pruebas (Draft o Restricted).
+
 ### Simulación headless
 
 ```bash
@@ -100,6 +119,24 @@ Para la fuente de verdad de las reglas del juego:
 - [docs/releases/Carcosa_Reglas_PnP_v2026-08-02.pdf](docs/releases/Carcosa_Reglas_PnP_v2026-08-02.pdf) — reglas PnP fieles al código actual
 - [docs/Carcosa_Canon_Actualizado_PnP_v0_4.pdf](docs/Carcosa_Canon_Actualizado_PnP_v0_4.pdf) — canon base de comparación
 - [docs/AUDIT_SIM_BOTS_RL_2026-07-12.md](docs/AUDIT_SIM_BOTS_RL_2026-07-12.md) — auditoría funcional de sim/bots/RL
+
+## Autoría y créditos
+
+**CARCOSA es un juego de mesa original de Cristóbal Muñoz y Juan Páez.**
+Todo el código de este repositorio —motor de reglas, simulador, frontends y
+documentación— es obra de los dos co-creadores.
+
+**Ambientación.** CARCOSA usa el mito de Carcosa, tomado del relato «An
+Inhabitant of Carcosa» (1886) de Ambrose Bierce y de los cuentos de Robert W.
+Chambers en *The King in Yellow* (1895). Los cuatro «Cuentos de Amarillo» del
+juego (El Reparador de Reputaciones, La Máscara, En la Corte del Dragón y El
+Signo de Amarillo) corresponden a los cuatro cuentos de Chambers. **Ambas obras
+están en dominio público**: su uso no requiere autorización, y la atribución
+es voluntaria.
+
+**Otros créditos.** El arte es procedural (Canvas 2D / Godot), sin recursos de
+terceros. El render isométrico 2.5D (`web/hali/`, motor HALI) está escrito desde
+cero, sin dependencias, CDNs ni assets externos.
 
 ## Licencia
 

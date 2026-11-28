@@ -221,8 +221,10 @@ HALI.events = (() => {
         const e = C.lookup(ev.st);
         return { cls: 'lg-bad', html: `✨ <b>${esc(ev.p)}</b> adquiere el estado <b>${esc((e && e.name) || ev.st)}</b>` };
       }
-      case 'STATUS_END':
-        return { cls: 'lg-info', html: `✨ <b>${esc(ev.p)}</b> se libera de ${esc(ev.st)}` };
+      case 'STATUS_END': {
+        const e = C.lookup(ev.st);
+        return { cls: 'lg-info', html: `✨ <b>${esc(ev.p)}</b> se libera de ${esc((e && e.name) || ev.st)}` };
+      }
       case 'SANITY':
         return ev.d < 0
           ? { cls: 'lg-bad', html: `🕯 <b>${esc(ev.p)}</b> pierde ${-ev.d} de cordura` }

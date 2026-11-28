@@ -415,8 +415,8 @@
     const replay = mode === 'replay';
     let html = '';
     if (replay) {
-      html += '<p class="rule-note" data-field="replay-note">Replay: el catálogo describe la implementación ' +
-        'actual y <b>no certifica</b> la versión del motor que grabó este archivo.</p>';
+      html += '<p class="rule-note" data-field="replay-note">Repetición: el catálogo describe la versión ' +
+        'actual del juego; una partida grabada con otra versión puede diferir.</p>';
     }
     if (!ctx) {
       html += '<p class="rule-muted" data-field="facts">Sin asiento observado en este paso: no hay hechos que mostrar.</p>';
@@ -464,7 +464,7 @@
       }
     }
     if (st.status === 'loading') {
-      return '<span class="rule-muted" data-state="loading">Cargando el catálogo de reglas del servidor…</span>';
+      return '<span class="rule-muted" data-state="loading">Cargando el catálogo de reglas…</span>';
     }
     if (st.status === 'idle') {
       return '<span class="rule-muted" data-state="idle">Pulsa «Consultar reglas» o una etiqueta de la partida para buscar una regla sin salir de la mesa.</span>';
@@ -473,7 +473,9 @@
     if (!n) {
       return '<span class="rule-muted" data-state="empty">El catálogo de este servidor no trae reglas todavía.</span>';
     }
-    return `<span class="rule-ok" data-state="ready">${n} reglas del catálogo del servidor${st.base ? ' (' + esc(st.base) + ')' : ''}.</span>`;
+    // Solo se nombra el servidor cuando hay uno de verdad (http/https).
+    const server = st.base && /^https?:/i.test(st.base) && !window.HALI_STANDALONE && !window.HALI_EMBEDDED_RULEBOOK;
+    return `<span class="rule-ok" data-state="ready">${n} reglas en el catálogo${server ? ' del servidor (' + esc(st.base) + ')' : ''}.</span>`;
   }
 
   // ── HTML: descripción de la carta revelada ───────────────────────────────
@@ -489,7 +491,7 @@
     if (o.rule) {
       const parts = [`<p class="rule-text">${esc(o.rule.effect || '')}</p>`];
       if (o.rule.timing) parts.push(`<p class="rule-timing">${esc(o.rule.timing)}</p>`);
-      parts.push('<p class="rule-src-note">Texto del catálogo del servidor (GET /rulebook).</p>');
+      parts.push('<p class="rule-src-note">Texto del catálogo de reglas.</p>');
       return parts.join('') + link;
     }
     if (o.loading) {
@@ -776,6 +778,15 @@
 
     const store = createStore({
       fetchRulebook: cfg.fetchRulebook || (async (base) => {
+        // Build de un archivo: catálogo embebido.
+        if (window.HALI_EMBEDDED_RULEBOOK) return window.HALI_EMBEDDED_RULEBOOK;
+        // Build sin servidor (itch.io): catálogo estático generado por
+        // tools/build_itch_package.py desde sim/rulebook.py (misma fuente).
+        if (window.HALI_STANDALONE) {
+          const st = await fetch('rulebook.json', { headers: { Accept: 'application/json' } });
+          if (!st.ok) throw Object.assign(new Error(`rulebook.json → ${st.status}`), { kind: 'network' });
+          return st.json();
+        }
         const res = await fetch(base + '/rulebook', { headers: { Accept: 'application/json' } });
         if (!res.ok) throw Object.assign(new Error(`GET /rulebook → ${res.status}`), { kind: 'network' });
         return res.json();
