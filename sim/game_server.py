@@ -59,6 +59,16 @@ except ImportError:
 _db_pool = None
 
 
+def _redact_db_url(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.hostname or '?'}{':' + str(parts.port) if parts.port else ''}{parts.path}"
+    except ValueError:
+        return "<unparseable>"
+
+
 async def init_db_pool():
     global _db_pool
     if asyncpg is None:
@@ -73,10 +83,10 @@ async def init_db_pool():
             "@dpg-d8kvfshkh4rs73fjricg-a.oregon-postgres.render.com:5432/",
             "@dpg-d8kvfshkh4rs73fjricg-a/",
         )
-        print(f"[DB] Converted to internal URL format: {database_url[:80]}...")
+        print(f"[DB] Converted to internal URL format: {_redact_db_url(database_url)}")
 
     print(
-        f"[DB] DATABASE_URL from env: {database_url[:80] if database_url else 'NOT SET'}..."
+        f"[DB] DATABASE_URL from env: {_redact_db_url(database_url) if database_url else 'NOT SET'}"
     )
     if database_url:
         # Render PostgreSQL internal connections need SSL but hostname verification fails
@@ -97,7 +107,7 @@ async def init_db_pool():
             new_query = urllib.parse.urlencode(query_params, doseq=True)
             database_url = urllib.parse.urlunparse(parsed._replace(query=new_query))
 
-        print(f"[DB] Connecting to PostgreSQL with custom SSL: {database_url[:80]}...")
+        print(f"[DB] Connecting to PostgreSQL with custom SSL: {_redact_db_url(database_url)}")
         try:
             _db_pool = await asyncpg.create_pool(
                 database_url, min_size=1, max_size=5, ssl=ssl_context
@@ -142,7 +152,7 @@ async def init_db_pool():
                     )
                 """)
             print(
-                f"[DB] PostgreSQL pool initialized with custom SSL: {database_url[:50]}..."
+                f"[DB] PostgreSQL pool initialized with custom SSL: {_redact_db_url(database_url)}"
             )
         except Exception as e:
             print(f"[DB] Table creation FAILED: {type(e).__name__}: {e}")
@@ -199,12 +209,19 @@ async def startup_db():
     asyncio.create_task(cleanup_inactive_sessions_task())
     # Si una sesión restaurada quedó con un bot/KING como actor activo (snapshot
     # persistido a mitad del bucle de bots), reanudar el auto-advance.
+    # Las partidas 100% bots se restauran PAUSADAS: si no, al reiniciar el
+    # server cada una corre hasta game_over consumiendo CPU y RAM (5000 pasos
+    # por sesión) sin que nadie las mire. El espectador decide con ▶ Auto.
     for gid in list(_sessions.keys()):
         try:
-            state = _sessions[gid]["state"]
-            if not state.game_over and _active_actor(state) not in _sessions[gid].get(
-                "human_ids", set()
-            ):
+            session = _sessions[gid]
+            state = session["state"]
+            if state.game_over:
+                continue
+            human_ids = session.get("human_ids", set())
+            if not human_ids:
+                session["paused"] = True
+            if _active_actor(state) not in human_ids:
                 asyncio.create_task(_auto_advance_until_human(gid))
         except Exception as e:
             print(f"[SESSION_LOAD] Error reanudando auto-advance de {gid}: {e}")
@@ -234,6 +251,9 @@ _ws_connections: Dict[str, set] = {}
 
 # Índice filesystem de partidas guardadas (fallback sin PostgreSQL)
 FS_GAMES_INDEX = os.path.join("runs", "human_games_index.jsonl")
+
+# Cuántos pasos atrás puede deshacer el espectador (POST /advance "back")
+MAX_SNAPSHOTS = 200
 
 
 # ── Persistencia de sesiones activas (sobrevive reinicios) ───────────────────
@@ -689,6 +709,11 @@ async def _single_step(
             "state": state.clone(),
             "rng": session.pop("pre_choice_rng", copy.deepcopy(rng)),
         }
+        # Ventana de deshacer acotada: sin poda, una partida larga (miles de
+        # pasos de bots) acumula un deepcopy del estado por paso y se come la
+        # memoria del server. 200 pasos atrás es de sobra para revisar.
+        for old in [k for k in session["snapshots"] if k <= step_idx - MAX_SNAPSHOTS]:
+            session["snapshots"].pop(old, None)
 
     at = ActionType(action_type)
     action = Action(actor=actor, type=at, data=action_data)
