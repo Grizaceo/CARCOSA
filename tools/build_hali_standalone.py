@@ -26,7 +26,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HALI = ROOT / "web" / "hali"
-JS_ORDER = ["hali-core.js", "hali-art.js", "hali-cards.js", "hali-events.js", "hali-data.js", "hali-main.js"]
+# Mismo orden que web/hali/index.html: core publica HALI y hali-rules.js lo extiende.
+JS_ORDER = [
+    "hali-core.js", "hali-rules.js", "hali-art.js", "hali-cards.js",
+    "hali-events.js", "hali-data.js", "hali-analysis.js", "hali-main.js",
+]
 
 
 def build(out_path: str, replay_path: str | None, no_live: bool, title: str) -> Path:

@@ -59,8 +59,35 @@ HALI.app = (() => {
     return v;
   }
 
+  // ── Partida viva recordada (F5 / pestaña cerrada no pierde la mesa) ──────
+  // El server mantiene los claims por client_id y expira las sesiones a las
+  // 6 h, así que sólo retomamos ids vistos dentro de esa ventana.
+  const RESUME_KEY = 'hali_live_game';
+  const RESUME_TTL_MS = 6 * 60 * 60 * 1000;
+
+  function _rememberLive(base, gameId) {
+    try {
+      localStorage.setItem(RESUME_KEY, JSON.stringify({ game_id: gameId, base, ts: Date.now() }));
+    } catch (e) {}
+  }
+
+  function _forgetLive() {
+    try { localStorage.removeItem(RESUME_KEY); } catch (e) {}
+  }
+
+  function _savedLive() {
+    try {
+      const raw = localStorage.getItem(RESUME_KEY);
+      if (!raw) return null;
+      const v = JSON.parse(raw);
+      if (!v || !v.game_id) return null;
+      if (v.ts && Date.now() - v.ts > RESUME_TTL_MS) { _forgetLive(); return null; }
+      return v;
+    } catch (e) { return null; }
+  }
+
   // ── Bootstrap ───────────────────────────────────────────────────────────
-  function init() {
+  async function init() {
     S.canvas = document.getElementById('stage');
     S.ctx = S.canvas.getContext('2d');
     _resize();
@@ -80,7 +107,21 @@ HALI.app = (() => {
     // ¿replay embebido? (build standalone / demo)
     if (window.HALI_EMBEDDED_REPLAY) {
       loadReplayObject(window.HALI_EMBEDDED_REPLAY);
-    } else if (location.protocol.startsWith('http')) {
+      return;
+    }
+
+    // Retomar la última partida viva antes de mostrar la demo.
+    if (location.protocol.startsWith('http')) {
+      const resume = _savedLive();
+      if (resume) {
+        if (urlInput && !urlInput.value) urlInput.value = resume.base;
+        document.getElementById('live-game').value = resume.game_id;
+        if (await connectLive(resume.base, resume.game_id)) {
+          _setStatus(`Sesión retomada: ${resume.game_id} · tus asientos: ${S.live.mySeats().join(', ') || 'observador'}`);
+          return;
+        }
+        _forgetLive();
+      }
       fetch('replays/goal_s4_win.json')
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => { if (j && !S.session && !S.live) loadReplayObject(j); })
@@ -173,6 +214,7 @@ HALI.app = (() => {
       _clearLog();
       await S.live.fetchState();
       S.live.connect();
+      _rememberLive(baseUrl, gameId);
       document.getElementById('live-tools').classList.remove('hidden');
       document.getElementById('overlay-gameover').classList.add('hidden');
       const seats = S.live.mySeats();
@@ -190,6 +232,7 @@ HALI.app = (() => {
       _setStatus('No se pudo conectar: ' + e.message);
       if (S.live) S.live.close();
       S.live = null;
+      _forgetLive();
       document.getElementById('live-tools').classList.add('hidden');
       return false;
     }
@@ -985,6 +1028,8 @@ HALI.app = (() => {
 
   function _showOutcome(outcome) {
     S.outcomeShown = true;
+    // Partida terminada: no la retomamos al recargar (queda en «partidas guardadas»).
+    if (S.live) _forgetLive();
     const el = document.getElementById('overlay-gameover');
     document.getElementById('gameover-title').textContent = data.describeOutcome(outcome);
     document.getElementById('gameover-sub').textContent = outcome === 'WIN'
@@ -1297,7 +1342,7 @@ HALI.app = (() => {
           // confirma, reintentamos con takeover — mismo patrón que el
           // frontend 2D (web/js/main.js).
           if (!/ocupado/i.test(e.message)) throw e;
-          if (!confirm(`${seat} está controlado por otro navegador. ¿Quitárselo? (úsalo solo si ese jugador perdió su sesión)`)) return;
+          if (!confirm(`${seat} ya está reclamado por otro navegador.\n\nSuele ser normal: el host que creó la partida reclama todos los asientos humanos. Si ${seat} te toca a ti, acepta para tomarlo; el otro navegador dejará de controlarlo.\n\n¿Tomar ${seat}?`)) return;
           res = await S.live.claim([seat], 'add', true);
         }
         _setStatus(`Asientos tuyos: ${res.claimed.join(', ')}`);
