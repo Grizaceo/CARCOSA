@@ -1,9 +1,14 @@
 """E2E: partida completa hasta Game Over. Browser host + driver HTTP que juega P1 rápido.
 Verifica: overlay de Game Over en el navegador, auto-guardado server-side, /games y download."""
-import asyncio, json, re, sys, urllib.request
+import asyncio, json, os, re, sys, urllib.request
 from playwright.async_api import async_playwright
 
 BASE = "http://127.0.0.1:8799"
+# Partidas guardadas son de operador: CARCOSA_ADMIN_TOKEN (mismo valor que en el servidor).
+ADMIN_TOKEN = os.environ.get("CARCOSA_ADMIN_TOKEN", "")
+
+def _admin_headers():
+    return {"Authorization": f"Bearer {ADMIN_TOKEN}"} if ADMIN_TOKEN else {}
 FAILURES = []
 
 def check(cond, msg):
@@ -11,8 +16,11 @@ def check(cond, msg):
     if not cond:
         FAILURES.append(msg)
 
-def http(method, path, body=None):
+def http(method, path, body=None, admin=False):
     req = urllib.request.Request(BASE + path, method=method)
+    if admin:
+        for k, v in _admin_headers().items():
+            req.add_header(k, v)
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -82,12 +90,13 @@ async def main():
         check("Registro de partida guardado" in logs, "bitácora registra el guardado de la partida")
 
         # Registro de partidas: /games y download
-        games = http("GET", "/games")
+        games = http("GET", "/games", admin=True)
         ids = [g["id"] for g in games["games"]]
         check(game_id in ids, f"/games lista la partida ({games['storage']}, total={games['total']})")
         entry = next(g for g in games["games"] if g["id"] == game_id)
         check(entry["outcome"] == outcome and entry["rounds"] >= 1, f"metadata: outcome={entry['outcome']} rounds={entry['rounds']} humans={entry['human_players']}")
-        jsonl = urllib.request.urlopen(f"{BASE}/games/{game_id}/download", timeout=30).read().decode()
+        dl = urllib.request.Request(f"{BASE}/games/{game_id}/download", headers=_admin_headers())
+        jsonl = urllib.request.urlopen(dl, timeout=30).read().decode()
         lines = [l for l in jsonl.strip().split("\n") if l]
         rec0 = json.loads(lines[0])
         check(len(lines) > 20 and "action" in json.dumps(rec0), f"JSONL descargable con {len(lines)} transiciones")

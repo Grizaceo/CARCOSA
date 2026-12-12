@@ -15,8 +15,11 @@ Endpoints:
     GET  /legal/{id}/{actor}   → acciones legales para un actor
     POST /act                  → aplicar una acción (valida legalidad)
     POST /save/{id}            → guardar JSONL compatible con BC pipeline
-    GET  /games                → lista partidas guardadas (PG o filesystem)
-    GET  /games/{id}/download  → descarga JSONL de una partida guardada
+    GET  /games                → lista partidas guardadas (PG o filesystem) [operador]
+    GET  /games/{id}/download  → descarga JSONL de una partida guardada [operador]
+    GET  /reports              → reportes de error acumulados [operador]
+    GET  /openapi.json         → esquema OpenAPI [operador]
+    ([operador] = `Authorization: Bearer $CARCOSA_ADMIN_TOKEN`; sin la variable, 503)
     GET  /setup_preview/{seed} → preview real de setup (habitaciones especiales + roles)
     GET  /health               → health check
     WS   /ws/{id}/{pid}        → WebSocket para actualizaciones de estado en tiempo real
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hmac
 import json
 import os
 import traceback
@@ -33,7 +37,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -152,7 +156,40 @@ async def init_db_pool():
         print("[DB] DATABASE_URL not set, using filesystem fallback")
 
 
-app = FastAPI(title="CARCOSA Game Server", version="1.1.0")
+# Sin /docs, /redoc ni /openapi.json públicos: el esquema solo lo ve el operador
+# (ver `require_admin` y la ruta /openapi.json más abajo).
+app = FastAPI(
+    title="CARCOSA Game Server",
+    version="1.1.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+
+ADMIN_TOKEN_ENV = "CARCOSA_ADMIN_TOKEN"
+
+
+def require_admin(request: Request) -> None:
+    """Cierra una ruta de operador: exige `Authorization: Bearer <CARCOSA_ADMIN_TOKEN>`.
+
+    Falla cerrada: si la variable no está configurada en el servidor, responde 503
+    en lugar de dejar la ruta abierta. La comparación es en tiempo constante.
+    """
+    expected = os.environ.get(ADMIN_TOKEN_ENV, "")
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="Administración no configurada en el servidor.",
+        )
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(
+        token.strip().encode("utf-8"), expected.encode("utf-8")
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Credencial de operador requerida.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 # Detectar directorio de static (Docker usa /app/static, local usa web/)
 STATIC_DIR = "/app/static"
@@ -188,7 +225,12 @@ async def serve_index():
 # Custom exception handler for HTTPException to ensure proper error responses
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    # Reenvía las cabeceras de la excepción (p. ej. WWW-Authenticate en 401).
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers=exc.headers,
+    )
 
 
 # Lifecycle
@@ -1515,7 +1557,7 @@ async def submit_report(req: ReportRequest) -> Dict[str, Any]:
     return {"report_id": report_id, "saved_to": saved_to}
 
 
-@app.get("/reports")
+@app.get("/reports", dependencies=[Depends(require_admin)])
 async def list_reports(limit: int = 100) -> Dict[str, Any]:
     """Lista los reportes de error acumulados (para recolectarlos y triarlos)."""
     limit = max(1, min(1000, int(limit)))
@@ -1575,16 +1617,17 @@ async def list_reports(limit: int = 100) -> Dict[str, Any]:
 
 @app.get("/health")
 def health() -> Dict[str, Any]:
-    """Health check básico."""
-    return {
-        "status": "ok",
-        "active_sessions": len(_sessions),
-        "ws_connections": {gid: len(conns) for gid, conns in _ws_connections.items()},
-        "db_connected": _db_pool is not None,
-    }
+    """Health check público, sin detalle: no expone ids de partidas activas."""
+    return {"status": "ok", "db_connected": _db_pool is not None}
 
 
-@app.get("/games")
+@app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(require_admin)])
+def openapi_schema() -> Dict[str, Any]:
+    """Esquema OpenAPI, solo para el operador (sustituye al /openapi.json público)."""
+    return app.openapi()
+
+
+@app.get("/games", dependencies=[Depends(require_admin)])
 async def list_games(limit: int = 50, offset: int = 0) -> Dict[str, Any]:
     """Lista partidas guardadas (PostgreSQL, o índice filesystem como fallback)."""
     if _db_pool:
@@ -1633,7 +1676,7 @@ async def list_games(limit: int = 50, offset: int = 0) -> Dict[str, Any]:
     }
 
 
-@app.get("/games/{game_id}/download")
+@app.get("/games/{game_id}/download", dependencies=[Depends(require_admin)])
 async def download_game(game_id: str):
     """Descarga el JSONL de una partida guardada (PG o filesystem)."""
     if _db_pool:

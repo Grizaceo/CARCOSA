@@ -7,6 +7,7 @@ Only /rulebook failure is intercepted, to exercise the honest error path.
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.async_api import async_playwright
@@ -21,6 +22,10 @@ async def run(base, evidence):
         browser = await pw.chromium.launch(executable_path='/usr/bin/chromium', headless=True, args=['--no-sandbox'])
         context = await browser.new_context(viewport={'width':1440,'height':1000})
         page = await context.new_page()
+        # La lista de partidas guardadas es de operador: la credencial solo vive en este navegador de prueba.
+        operator_token = os.environ.get('CARCOSA_ADMIN_TOKEN', '')
+        if operator_token:
+            await context.add_init_script(f"localStorage.setItem('carcosa_admin_token', {json.dumps(operator_token)})")
         page.set_default_timeout(8000)
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.on('request', lambda r: acts.append(r.post_data) if r.method == 'POST' and urlparse(r.url).path == '/act' else None)
