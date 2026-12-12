@@ -362,10 +362,26 @@ HALI.app = (() => {
     }
   }
 
+  // Credencial de operador para partidas guardadas/replays. Se pide al operador
+  // y queda solo en su navegador (localStorage); nunca viene en el bundle.
+  const ADMIN_TOKEN_KEY = 'carcosa_admin_token';
+  function _adminToken() {
+    try { return localStorage.getItem(ADMIN_TOKEN_KEY) || ''; } catch (e) { return ''; }
+  }
+  function _forgetAdminToken() {
+    try { localStorage.removeItem(ADMIN_TOKEN_KEY); } catch (e) {}
+  }
+  function _askAdminToken() {
+    const t = (window.prompt('Credencial de operador (solo para revisar partidas guardadas):', '') || '').trim();
+    if (!t) return '';
+    try { localStorage.setItem(ADMIN_TOKEN_KEY, t); } catch (e) {}
+    return t;
+  }
+
   async function watchSavedGame(gameId) {
     try {
       _setStatus(`Descargando ${gameId}…`);
-      const text = await data.LiveClient.downloadReplayJsonl(_serverBase(), gameId);
+      const text = await data.LiveClient.downloadReplayJsonl(_serverBase(), gameId, _adminToken());
       loadReplayObject(data.distillJsonl(text));
     } catch (e) {
       _setStatus('No se pudo abrir: ' + e.message);
@@ -374,8 +390,15 @@ HALI.app = (() => {
 
   async function refreshGamesList() {
     const ul = document.getElementById('games-list');
+    const token = _adminToken();
+    if (!token) {
+      ul.innerHTML = '<li class="muted">requiere credencial de operador (pulsa para introducirla)</li>';
+      ul.firstElementChild.style.cursor = 'pointer';
+      ul.firstElementChild.onclick = () => { if (_askAdminToken()) refreshGamesList(); };
+      return;
+    }
     try {
-      const games = await data.LiveClient.listGames(_serverBase());
+      const games = await data.LiveClient.listGames(_serverBase(), 25, token);
       ul.innerHTML = '';
       if (!games.length) {
         ul.innerHTML = '<li class="muted">no hay partidas guardadas</li>';
@@ -390,7 +413,15 @@ HALI.app = (() => {
         ul.appendChild(li);
       }
     } catch (e) {
-      ul.innerHTML = `<li class="muted">sin conexión al server</li>`;
+      // 401: la credencial guardada ya no sirve; se olvida para volver a pedirla.
+      if (/→ 401/.test(e.message)) {
+        _forgetAdminToken();
+        ul.innerHTML = '<li class="muted">credencial de operador no válida (pulsa para reintentar)</li>';
+        ul.firstElementChild.style.cursor = 'pointer';
+        ul.firstElementChild.onclick = () => { if (_askAdminToken()) refreshGamesList(); };
+        return;
+      }
+      ul.innerHTML = `<li class="muted">sin conexión al server (${esc(e.message)})</li>`;
     }
   }
 

@@ -266,14 +266,22 @@ HALI.data = (() => {
       return data;
     }
 
-    static async listGames(base, limit = 25) {
-      const res = await fetch(base.replace(/\/+$/, '') + `/games?limit=${limit}`);
+    // Partidas guardadas y replays son de operador: exigen la credencial
+    // (Authorization: Bearer). Se pasa desde el llamador; nunca va en el bundle.
+    static _operatorHeaders(token) {
+      return token ? { Authorization: `Bearer ${token}` } : {};
+    }
+
+    static async listGames(base, limit = 25, token = '') {
+      const res = await fetch(base.replace(/\/+$/, '') + `/games?limit=${limit}`,
+        { headers: LiveClient._operatorHeaders(token) });
       if (!res.ok) throw new Error(`GET /games → ${res.status}`);
       return (await res.json()).games || [];
     }
 
-    static async downloadReplayJsonl(base, gameId) {
-      const res = await fetch(base.replace(/\/+$/, '') + `/games/${gameId}/download`);
+    static async downloadReplayJsonl(base, gameId, token = '') {
+      const res = await fetch(base.replace(/\/+$/, '') + `/games/${gameId}/download`,
+        { headers: LiveClient._operatorHeaders(token) });
       if (!res.ok) throw new Error(`GET /games/${gameId}/download → ${res.status}`);
       return await res.text();
     }
